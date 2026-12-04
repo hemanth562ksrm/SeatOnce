@@ -140,7 +140,7 @@ function renderList() {
       confirmBtn = el('button', {
         type: 'button',
         className: 'btn btn-primary',
-        text: 'Confirm',
+        text: 'Confirm booking',
       });
 
       confirmBtn.addEventListener('click', async () => {
@@ -186,14 +186,14 @@ function renderList() {
       const cancelBtn = el('button', {
         type: 'button',
         className: 'btn btn-danger',
-        text: 'Cancel',
+        text: r.status === 'held' ? 'Cancel hold' : 'Cancel booking',
       });
 
       cancelBtn.addEventListener('click', async () => {
         const ok = await confirmDialog({
           title: r.status === 'held' ? 'Cancel hold?' : 'Cancel confirmed booking?',
           message: `Cancel ${r.seats} seat${r.seats === 1 ? '' : 's'} for "${r.event_name}"?`,
-          confirmText: 'Yes, cancel',
+          confirmText: r.status === 'held' ? 'Cancel hold' : 'Cancel booking',
           cancelText: 'Keep it',
           danger: true,
         });
