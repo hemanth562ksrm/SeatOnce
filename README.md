@@ -6,19 +6,43 @@ Its design priority is strict correctness under concurrent load: **zero oversell
 
 ---
 
+## Folder Structure
+
+```text
+SeatOnce/
+  backend/          # Express API, PostgreSQL migrations, services, tests, loadtest
+    migrations/
+    scripts/
+    src/
+    tests/
+    .env.example
+    package.json
+    package-lock.json
+  frontend/         # Vanilla HTML/CSS/JS UI served by Express
+    index.html
+    app.js
+    styles.css
+  package.json      # Convenience root scripts delegating to backend/
+  render.yaml       # Render Blueprint (uses cd backend && npm ci / npm start)
+  README.md
+  PROMPTS.md
+```
+
+---
+
 ## Architecture Overview
 
-- **Express API & Static UI** (`src/app.js`, `src/server.js`, `public/`): Serves the REST API and a minimal vanilla HTML/JS frontend. Every API route except `GET /health`, `POST /auth/signup`, and `POST /auth/login` requires a valid JWT Bearer token.
-- **Plain SQL & Explicit Locking** (`src/db.js`, `src/services/`): Transactions run at PostgreSQL `READ COMMITTED` isolation with explicit row-level `FOR UPDATE` locks and a strict global lock order (`events` -> `reservations`).
+- **Express API & Static UI** (`backend/src/app.js`, `backend/src/server.js`, `frontend/`): Serves the REST API and a minimal vanilla HTML/JS frontend resolved from `__dirname` (`../../frontend`). Every API route except `GET /health`, `POST /auth/signup`, and `POST /auth/login` requires a valid JWT Bearer token.
+- **Plain SQL & Explicit Locking** (`backend/src/db.js`, `backend/src/services/`): Transactions run at PostgreSQL `READ COMMITTED` isolation with explicit row-level `FOR UPDATE` locks and a strict global lock order (`events` -> `reservations`).
 - **Derived Availability**: Seat availability is never stored as a mutable counter. It is always computed from `reservations` rows (`status = 'confirmed'` or active `status = 'held' AND expires_at > :t`).
-- **Automatic Migrations** (`src/migrate.js`, `migrations/`): SQL migrations are tracked in `schema_migrations` and applied idempotently on startup under a PostgreSQL advisory lock.
-- **Housekeeping Expiry Sweeper** (`src/services/sweeper.js`): Periodically marks expired holds as `'expired'`, while correctness relies solely on lazy timestamp checks so sleeping/restarting instances never oversell.
+- **Automatic Migrations** (`backend/src/migrate.js`, `backend/migrations/`): SQL migrations are tracked in `schema_migrations` and applied idempotently on startup under a PostgreSQL advisory lock.
+- **Housekeeping Expiry Sweeper** (`backend/src/services/sweeper.js`): Periodically marks expired holds as `'expired'`, while correctness relies solely on lazy timestamp checks so sleeping/restarting instances never oversell.
 
 ---
 
 ## Database Schema
 
-Defined in [001_initial_schema.sql](migrations/001_initial_schema.sql):
+Defined in [001_initial_schema.sql](backend/migrations/001_initial_schema.sql):
 
 - `users(id, email UNIQUE CHECK (email = lower(email)), password_hash, name, created_at)`
 - `events(id, name, capacity CHECK (capacity > 0 AND capacity <= 100000), organiser_id, created_at)`
@@ -43,17 +67,17 @@ Defined in [001_initial_schema.sql](migrations/001_initial_schema.sql):
 
 | Guarantee | Description | File | Function(s) |
 | :--- | :--- | :--- | :--- |
-| **G1** | No oversell under concurrent holds | `src/services/holdService.js`<br>`src/services/eventQueries.js` | `createHold`<br>`getEventAvailability` |
-| **G2** | Lazy expiry (correct without sweeper) + housekeeping sweeper | `src/services/eventQueries.js`<br>`src/services/confirmService.js`<br>`src/services/sweeper.js` | `queryEventsAvailability`<br>`confirmHold`<br>`sweepExpiredHolds`, `startSweeper` |
-| **G3** | Idempotent hold confirmation & key-reuse protection | `src/services/confirmService.js`<br>`src/routes/reservations.js` | `confirmHold`<br>`POST /holds/:id/confirm` handler |
-| **G4** | Owner-only access & double-cancel safety | `src/middleware/auth.js`<br>`src/services/confirmService.js`<br>`src/services/cancelService.js`<br>`src/routes/reservations.js` | `requireAuth`<br>`confirmHold`<br>`cancelReservation`<br>`GET /me/reservations` handler |
-| **G5** | Exact reconciliation (`available = capacity - active_holds - confirmed`) | `src/services/eventQueries.js`<br>`src/routes/events.js` | `queryEventsAvailability`, `getEventAvailability`<br>`GET /events/:id/reconcile` handler |
+| **G1** | No oversell under concurrent holds | `backend/src/services/holdService.js`<br>`backend/src/services/eventQueries.js` | `createHold`<br>`getEventAvailability` |
+| **G2** | Lazy expiry (correct without sweeper) + housekeeping sweeper | `backend/src/services/eventQueries.js`<br>`backend/src/services/confirmService.js`<br>`backend/src/services/sweeper.js` | `queryEventsAvailability`<br>`confirmHold`<br>`sweepExpiredHolds`, `startSweeper` |
+| **G3** | Idempotent hold confirmation & key-reuse protection | `backend/src/services/confirmService.js`<br>`backend/src/routes/reservations.js` | `confirmHold`<br>`POST /holds/:id/confirm` handler |
+| **G4** | Owner-only access & double-cancel safety | `backend/src/middleware/auth.js`<br>`backend/src/services/confirmService.js`<br>`backend/src/services/cancelService.js`<br>`backend/src/routes/reservations.js` | `requireAuth`<br>`confirmHold`<br>`cancelReservation`<br>`GET /me/reservations` handler |
+| **G5** | Exact reconciliation (`available = capacity - active_holds - confirmed`) | `backend/src/services/eventQueries.js`<br>`backend/src/routes/events.js` | `queryEventsAvailability`, `getEventAvailability`<br>`GET /events/:id/reconcile` handler |
 
 ---
 
 ## Environment Variables
 
-See `.env.example`:
+See `backend/.env.example`:
 
 | Variable | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -72,8 +96,9 @@ See `.env.example`:
 ## Local Setup & Migrations
 
 ```bash
+cd backend
 cp .env.example .env
-# Edit .env with your DATABASE_URL and JWT_SECRET
+# Edit backend/.env with your DATABASE_URL and JWT_SECRET
 npm install
 npm run migrate   # optional; migrations also run automatically on startup
 npm start
@@ -90,6 +115,9 @@ Open `http://localhost:3000` for the minimal frontend UI.
 Runs Jest + Supertest against real PostgreSQL (`TEST_DATABASE_URL` if set, otherwise an isolated `embedded-postgres` PostgreSQL 16 instance):
 
 ```bash
+cd backend
+npm test
+# or from repo root:
 npm test
 ```
 
@@ -98,7 +126,10 @@ npm test
 Run against a local or deployed URL (verifies throughput and checks `/events/:id/reconcile` for zero oversell afterward):
 
 ```bash
+cd backend
 npm run loadtest http://localhost:3000
+# or from repo root:
+npm run loadtest -- http://localhost:3000
 # or against Render:
 npm run loadtest https://your-service.onrender.com
 ```
@@ -185,9 +216,9 @@ This repository includes a `render.yaml` Blueprint for Render (1 Node.js Web Ser
 1. Push this private repository to GitHub/GitLab.
 2. In the Render Dashboard, click **New + -> Blueprint** and connect the repository.
 3. Render reads `render.yaml`, provisions `seatonce-db` (PostgreSQL) and `seatonce` (Web Service), generates `JWT_SECRET`, and injects `DATABASE_URL`.
-4. Alternatively, create a **PostgreSQL** instance and a **Web Service** manually:
-   - **Build Command**: `npm ci`
-   - **Start Command**: `npm start`
+4. Alternatively, create a **PostgreSQL** instance and a **Web Service** manually (leave **Root Directory** empty so `../frontend` is accessible at runtime):
+   - **Build Command**: `cd backend && npm ci`
+   - **Start Command**: `cd backend && npm start`
    - **Health Check Path**: `/health`
    - **Environment Variables**: `DATABASE_URL`, `JWT_SECRET`, `NODE_ENV=production`, `HOLD_TTL_SECONDS=120`, `MAX_PER_HOLD=10`, `BCRYPT_ROUNDS=10`, `PG_POOL_MAX=25`.
 5. Migrations run automatically on startup before the HTTP server starts listening.

@@ -12,8 +12,8 @@ function createApp({ pool, config }) {
 
   app.use(express.json({ limit: '100kb' }));
 
-  // Serve minimal vanilla HTML/JS frontend assets
-  app.use(express.static(path.join(__dirname, '..', 'public')));
+  // Serve minimal vanilla HTML/JS frontend assets from ../frontend
+  app.use(express.static(path.join(__dirname, '..', '..', 'frontend')));
 
   // Unauthenticated routes: health, signup, login
   app.use(createHealthRouter(pool));
