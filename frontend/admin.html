@@ -37,6 +37,18 @@
           <label for="edit-event-capacity">Capacity (1–100,000)</label>
           <input id="edit-event-capacity" class="input" type="number" required min="1" max="100000" step="1" />
         </div>
+        <div class="field">
+          <label for="edit-event-date">Date &amp; time (optional)</label>
+          <input id="edit-event-date" class="input" type="datetime-local" />
+        </div>
+        <div class="field">
+          <label for="edit-event-location">Location (optional)</label>
+          <input id="edit-event-location" class="input" type="text" maxlength="120" />
+        </div>
+        <div class="field">
+          <label for="edit-event-image-url">Image URL (optional)</label>
+          <input id="edit-event-image-url" class="input" type="url" maxlength="500" />
+        </div>
         <div class="booking-actions">
           <button id="save-edit-btn" type="submit" class="btn btn-primary">Save changes</button>
         </div>

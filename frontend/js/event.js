@@ -1,7 +1,14 @@
 import { apiRequest } from './api.js';
 import { getUser, isAdmin, requireAuth, renderNavbar } from './auth.js';
 import { getRemainingSeconds, startCountdown, syncServerClock } from './countdown.js';
-import { confirmDialog, copyText, setButtonLoading, showToast } from './ui.js';
+import {
+  applyEventImage,
+  confirmDialog,
+  copyText,
+  formatEventDate,
+  setButtonLoading,
+  showToast,
+} from './ui.js';
 
 if (!requireAuth()) {
   throw new Error('Unauthorized');
@@ -16,10 +23,15 @@ const missingEl = document.getElementById('event-missing');
 const skeletonEl = document.getElementById('event-skeleton');
 const contentEl = document.getElementById('event-content');
 
+const evImageEl = document.getElementById('ev-image');
 const evNameEl = document.getElementById('ev-name');
+const evDateEl = document.getElementById('ev-date');
+const evLocationEl = document.getElementById('ev-location');
 const evBadgeEl = document.getElementById('ev-status-badge');
 const evAvailableEl = document.getElementById('ev-available');
-const evCapSubEl = document.getElementById('ev-capacity-sub');
+const evCapacityEl = document.getElementById('ev-capacity');
+const evConfirmedEl = document.getElementById('ev-confirmed');
+const evHeldEl = document.getElementById('ev-held');
 const segConfirmedEl = document.getElementById('ev-seg-confirmed');
 const segHeldEl = document.getElementById('ev-seg-held');
 const confirmedTextEl = document.getElementById('ev-confirmed-text');
@@ -121,13 +133,18 @@ function renderEvent(ev) {
   currentEvent = ev;
   if (ev.server_time) syncServerClock(ev.server_time);
 
+  applyEventImage(evImageEl, ev.image_url, ev.name);
   evNameEl.textContent = ev.name;
+  evDateEl.textContent = formatEventDate(ev.event_date);
+  evLocationEl.textContent = ev.location || 'Location TBA';
   evAvailableEl.textContent = String(ev.available);
-  evCapSubEl.textContent = `of ${ev.capacity} seats available`;
+  evCapacityEl.textContent = String(ev.capacity);
+  evConfirmedEl.textContent = String(ev.confirmed);
+  evHeldEl.textContent = String(ev.active_holds);
 
   if (ev.available <= 0) {
     evBadgeEl.className = 'badge badge-danger';
-    evBadgeEl.textContent = 'Sold out';
+    evBadgeEl.textContent = 'SOLD OUT';
   } else if (ev.available / ev.capacity < 0.2) {
     evBadgeEl.className = 'badge badge-warning';
     evBadgeEl.textContent = 'Almost full';
@@ -144,7 +161,7 @@ function renderEvent(ev) {
 
   confirmedTextEl.textContent = `${ev.confirmed} confirmed`;
   heldTextEl.textContent = `${ev.active_holds} held`;
-  freeTextEl.textContent = `${ev.available} free`;
+  freeTextEl.textContent = `${ev.available} available`;
 
   syncStepperUi();
 }

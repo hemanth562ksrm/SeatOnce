@@ -41,14 +41,41 @@
     <section id="event-content" class="detail-layout hidden">
       <!-- Availability Card -->
       <article class="card stack-md">
+        <div class="event-detail-media">
+          <img id="ev-image" src="/images/event-fallback.svg" alt="Event cover" />
+        </div>
+
         <div class="event-card-top">
           <h1 id="ev-name" class="page-title"></h1>
           <span id="ev-status-badge" class="badge badge-success"></span>
         </div>
 
-        <div class="availability-hero">
-          <span id="ev-available" class="availability-number">0</span>
-          <span id="ev-capacity-sub" class="availability-sub"></span>
+        <div class="event-meta">
+          <span class="event-meta-item">
+            <span id="ev-date">Date TBA</span>
+          </span>
+          <span class="event-meta-item">
+            <span id="ev-location">Location TBA</span>
+          </span>
+        </div>
+
+        <div class="seat-breakdown">
+          <div class="seat-stat">
+            <span class="seat-stat-label">Available seats</span>
+            <span id="ev-available" class="seat-stat-val">0</span>
+          </div>
+          <div class="seat-stat">
+            <span class="seat-stat-label">Total capacity</span>
+            <span id="ev-capacity" class="seat-stat-val">0</span>
+          </div>
+          <div class="seat-stat">
+            <span class="seat-stat-label">Confirmed seats</span>
+            <span id="ev-confirmed" class="seat-stat-val">0</span>
+          </div>
+          <div class="seat-stat">
+            <span class="seat-stat-label">Active held seats</span>
+            <span id="ev-held" class="seat-stat-val">0</span>
+          </div>
         </div>
 
         <div class="avail-bar" aria-hidden="true">
@@ -67,7 +94,7 @@
           </span>
           <span class="legend-item">
             <span class="legend-dot dot-free"></span>
-            <span id="ev-free-text">0 free</span>
+            <span id="ev-free-text">0 available</span>
           </span>
         </div>
 
@@ -83,7 +110,7 @@
         <article id="hold-form-card" class="card stack-md">
           <h2 class="card-title">Reserve seats</h2>
           <p id="sold-out-banner" class="form-alert hidden" role="status">
-            Sold out — no seats are currently available for this event.
+            SOLD OUT — no seats are currently available for this event.
           </p>
 
           <form id="hold-form" class="stack-md">

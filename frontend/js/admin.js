@@ -2,8 +2,11 @@ import { apiRequest } from './api.js';
 import { requireAdmin, renderNavbar } from './auth.js';
 import { getRemainingSeconds, formatMmSs, syncServerClock } from './countdown.js';
 import {
+  applyEventImage,
   confirmDialog,
   el,
+  formatEventDate,
+  isValidHttpUrl,
   renderEmptyState,
   renderSkeletonGrid,
   setButtonLoading,
@@ -23,6 +26,9 @@ const editPanel = document.getElementById('edit-event-panel');
 const editForm = document.getElementById('edit-event-form');
 const editNameInput = document.getElementById('edit-event-name');
 const editCapInput = document.getElementById('edit-event-capacity');
+const editDateInput = document.getElementById('edit-event-date');
+const editLocationInput = document.getElementById('edit-event-location');
+const editImageInput = document.getElementById('edit-event-image-url');
 const saveEditBtn = document.getElementById('save-edit-btn');
 const cancelEditBtn = document.getElementById('cancel-edit-btn');
 
@@ -56,10 +62,21 @@ function renderSummary(summary) {
   }
 }
 
+function toLocalDateTimeValue(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 function openEditPanel(ev) {
   editingEventId = ev.id;
   editNameInput.value = ev.name;
   editCapInput.value = String(ev.capacity);
+  editDateInput.value = toLocalDateTimeValue(ev.event_date);
+  editLocationInput.value = ev.location || '';
+  editImageInput.value = ev.image_url || '';
   editPanel.classList.remove('hidden');
   editNameInput.focus();
 }
@@ -191,15 +208,27 @@ function renderAdminEvents(events) {
       }
     });
 
+    const thumb = el('img', {
+      style: 'width: 96px; height: 54px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); flex-shrink: 0;',
+    });
+    applyEventImage(thumb, ev.image_url, ev.name);
+
     eventsEl.appendChild(
       el('article', { className: 'card stack-md' }, [
         el('div', { className: 'event-card-top' }, [
-          el('div', { className: 'stack-sm' }, [
-            el('h2', { className: 'card-title', text: ev.name }),
-            el('span', {
-              className: 'small muted',
-              text: `${ev.available} of ${ev.capacity} seats available (${ev.confirmed} confirmed, ${ev.active_holds} held)`,
-            }),
+          el('div', { style: 'display: flex; gap: 14px; align-items: center; min-width: 0;' }, [
+            thumb,
+            el('div', { className: 'stack-sm' }, [
+              el('h2', { className: 'card-title', text: ev.name }),
+              el('span', {
+                className: 'small muted',
+                text: `${formatEventDate(ev.event_date)} • ${ev.location || 'Location TBA'}`,
+              }),
+              el('span', {
+                className: 'small muted',
+                text: `${ev.available} of ${ev.capacity} seats available (${ev.confirmed} confirmed, ${ev.active_holds} held)`,
+              }),
+            ]),
           ]),
           el('span', {
             className: ev.balanced ? 'badge badge-success' : 'badge badge-danger',
@@ -258,6 +287,9 @@ editForm.addEventListener('submit', async (e) => {
 
   const name = editNameInput.value.trim();
   const capacity = Number(editCapInput.value);
+  const rawDate = editDateInput.value.trim();
+  const location = editLocationInput.value.trim();
+  const imageUrl = editImageInput.value.trim();
 
   if (name.length < 3 || name.length > 100) {
     showToast('Event name must be between 3 and 100 characters.', 'error');
@@ -267,12 +299,30 @@ editForm.addEventListener('submit', async (e) => {
     showToast('Capacity must be an integer between 1 and 100,000.', 'error');
     return;
   }
+  if (rawDate && Number.isNaN(Date.parse(rawDate))) {
+    showToast('Enter a valid event date and time.', 'error');
+    return;
+  }
+  if (location && (location.length < 2 || location.length > 120)) {
+    showToast('Location must be between 2 and 120 characters.', 'error');
+    return;
+  }
+  if (imageUrl && !isValidHttpUrl(imageUrl)) {
+    showToast('Image URL must start with http:// or https://.', 'error');
+    return;
+  }
 
   setButtonLoading(saveEditBtn, true, 'Saving...');
   try {
     await apiRequest(`/events/${encodeURIComponent(editingEventId)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ name, capacity }),
+      body: JSON.stringify({
+        name,
+        capacity,
+        event_date: rawDate ? new Date(rawDate).toISOString() : null,
+        location: location || null,
+        image_url: imageUrl || null,
+      }),
     });
     editPanel.classList.add('hidden');
     editingEventId = null;

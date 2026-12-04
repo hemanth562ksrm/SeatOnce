@@ -54,6 +54,10 @@ describe('Static frontend delivery', () => {
     expect(css.status).toBe(200);
     expect(css.text).toContain('--primary');
 
+    const fallbackImg = await request(app).get('/images/event-fallback.svg');
+    expect(fallbackImg.status).toBe(200);
+    expect(fallbackImg.text).toContain('SeatOnce Event');
+
     for (const script of [
       '/js/api.js',
       '/js/auth.js',

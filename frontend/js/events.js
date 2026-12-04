@@ -2,12 +2,15 @@ import { apiRequest } from './api.js';
 import { isAdmin, requireAuth, renderNavbar } from './auth.js';
 import { getRemainingSeconds, startCountdown, syncServerClock } from './countdown.js';
 import {
+  applyEventImage,
   confirmDialog,
   el,
+  formatEventDate,
   renderEmptyState,
   renderSkeletonGrid,
   setButtonLoading,
   showToast,
+  svgIcon,
 } from './ui.js';
 
 if (!requireAuth()) {
@@ -48,7 +51,7 @@ function getOrCreateIdempotencyKey(holdId) {
 
 function getAvailabilityBadge(ev) {
   if (ev.available <= 0) {
-    return { text: 'Sold out', cls: 'badge badge-danger' };
+    return { text: 'SOLD OUT', cls: 'badge badge-danger' };
   }
   if (ev.available / ev.capacity < 0.2) {
     return { text: 'Almost full', cls: 'badge badge-warning' };
@@ -82,7 +85,6 @@ function updateCardHoldStrip(card, ev, activeHold) {
     return;
   }
 
-  // Keep existing ticking countdown DOM if same hold is still active
   if (existing && existing.holdId === activeHold.id && slot.firstChild) {
     return;
   }
@@ -193,10 +195,20 @@ function updateCardHoldStrip(card, ev, activeHold) {
   cardCountdowns.set(ev.id, { holdId: activeHold.id, stop: handle.stop });
 }
 
+function buildStatBox(label, value, fieldKey) {
+  return el('div', { className: 'seat-stat' }, [
+    el('span', { className: 'seat-stat-label', text: label }),
+    el('span', { className: 'seat-stat-val', dataset: { field: fieldKey }, text: String(value) }),
+  ]);
+}
+
 function buildEventCard(ev, activeHold) {
   const detailUrl = `/event.html?id=${encodeURIComponent(ev.id)}`;
   const badgeInfo = getAvailabilityBadge(ev);
   const { confirmedPct, heldPct } = calcWidths(ev);
+
+  const coverImg = el('img', { loading: 'lazy', dataset: { field: 'image' } });
+  applyEventImage(coverImg, ev.image_url, ev.name);
 
   const card = el(
     'article',
@@ -205,56 +217,71 @@ function buildEventCard(ev, activeHold) {
       dataset: { eventId: ev.id },
     },
     [
-      el('div', { className: 'event-card-top' }, [
-        el('h2', { className: 'card-title', dataset: { field: 'name' }, text: ev.name }),
-        el('span', { className: badgeInfo.cls, dataset: { field: 'badge' }, text: badgeInfo.text }),
-      ]),
-      el('div', { className: 'availability-hero' }, [
-        el('span', {
-          className: 'availability-number',
-          dataset: { field: 'available' },
-          text: String(ev.available),
-        }),
-        el('span', {
-          className: 'availability-sub',
-          dataset: { field: 'capacitySub' },
-          text: `of ${ev.capacity} seats available`,
-        }),
-      ]),
-      el('div', { className: 'avail-bar', 'aria-hidden': 'true' }, [
+      el('div', { className: 'event-card-media' }, [coverImg]),
+      el('div', { className: 'event-card-body' }, [
+        el('div', { className: 'event-card-top' }, [
+          el('h2', { className: 'card-title', dataset: { field: 'name' }, text: ev.name }),
+          el('span', { className: badgeInfo.cls, dataset: { field: 'badge' }, text: badgeInfo.text }),
+        ]),
+        el('div', { className: 'event-meta' }, [
+          el('span', { className: 'event-meta-item' }, [
+            svgIcon('M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', { size: 15 }),
+            el('span', { dataset: { field: 'dateText' }, text: formatEventDate(ev.event_date) }),
+          ]),
+          el('span', { className: 'event-meta-item' }, [
+            svgIcon('M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10zm0-7a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', { size: 15 }),
+            el('span', { dataset: { field: 'locationText' }, text: ev.location || 'Location TBA' }),
+          ]),
+        ]),
+        el('div', { className: 'seat-breakdown' }, [
+          buildStatBox('Available seats', ev.available, 'available'),
+          buildStatBox('Total capacity', ev.capacity, 'capacity'),
+          buildStatBox('Confirmed seats', ev.confirmed, 'confirmed'),
+          buildStatBox('Active held seats', ev.active_holds, 'activeHolds'),
+        ]),
         el('div', {
-          className: 'avail-seg-confirmed',
-          dataset: { field: 'segConfirmed' },
-          style: `width: ${confirmedPct}`,
-        }),
-        el('div', {
-          className: 'avail-seg-held',
-          dataset: { field: 'segHeld' },
-          style: `width: ${heldPct}`,
-        }),
-      ]),
-      el('div', { className: 'avail-legend' }, [
-        el('span', { className: 'legend-item' }, [
-          el('span', { className: 'legend-dot dot-confirmed' }),
-          el('span', { dataset: { field: 'confirmedText' }, text: `${ev.confirmed} confirmed` }),
+          className: 'avail-bar',
+          role: 'progressbar',
+          'aria-label': 'Occupied vs available capacity',
+          'aria-valuemin': '0',
+          'aria-valuemax': String(ev.capacity),
+          'aria-valuenow': String(ev.confirmed + ev.active_holds),
+          dataset: { field: 'progressBar' },
+        }, [
+          el('div', {
+            className: 'avail-seg-confirmed',
+            dataset: { field: 'segConfirmed' },
+            style: `width: ${confirmedPct}`,
+          }),
+          el('div', {
+            className: 'avail-seg-held',
+            dataset: { field: 'segHeld' },
+            style: `width: ${heldPct}`,
+          }),
         ]),
-        el('span', { className: 'legend-item' }, [
-          el('span', { className: 'legend-dot dot-held' }),
-          el('span', { dataset: { field: 'heldText' }, text: `${ev.active_holds} held` }),
+        el('div', { className: 'avail-legend' }, [
+          el('span', { className: 'legend-item' }, [
+            el('span', { className: 'legend-dot dot-confirmed' }),
+            el('span', { dataset: { field: 'confirmedText' }, text: `${ev.confirmed} confirmed` }),
+          ]),
+          el('span', { className: 'legend-item' }, [
+            el('span', { className: 'legend-dot dot-held' }),
+            el('span', { dataset: { field: 'heldText' }, text: `${ev.active_holds} held` }),
+          ]),
+          el('span', { className: 'legend-item' }, [
+            el('span', { className: 'legend-dot dot-free' }),
+            el('span', { dataset: { field: 'freeText' }, text: `${ev.available} available` }),
+          ]),
         ]),
-        el('span', { className: 'legend-item' }, [
-          el('span', { className: 'legend-dot dot-free' }),
-          el('span', { dataset: { field: 'freeText' }, text: `${ev.available} free` }),
+        el('div', { className: 'hidden', dataset: { field: 'holdSlot' } }),
+        el('div', { style: 'margin-top: auto;' }, [
+          el('a', {
+            href: detailUrl,
+            className: 'btn btn-primary',
+            style: 'width: 100%;',
+            text: 'View Details and Book Seats',
+          }),
         ]),
-      ]),
-      el('div', { className: 'hidden', dataset: { field: 'holdSlot' } }),
-      el('div', { style: 'margin-top: auto;' }, [
-        el('a', {
-          href: detailUrl,
-          className: 'btn btn-primary',
-          style: 'width: 100%;',
-          text: 'View details / Book seats',
-        }),
       ]),
     ]
   );
@@ -272,18 +299,31 @@ function updateEventCard(card, ev, activeHold) {
   const badgeInfo = getAvailabilityBadge(ev);
   const { confirmedPct, heldPct } = calcWidths(ev);
 
+  const imgEl = card.querySelector('[data-field="image"]');
+  applyEventImage(imgEl, ev.image_url, ev.name);
+
   card.querySelector('[data-field="name"]').textContent = ev.name;
+  card.querySelector('[data-field="dateText"]').textContent = formatEventDate(ev.event_date);
+  card.querySelector('[data-field="locationText"]').textContent = ev.location || 'Location TBA';
+
   const badgeEl = card.querySelector('[data-field="badge"]');
   badgeEl.className = badgeInfo.cls;
   badgeEl.textContent = badgeInfo.text;
 
   card.querySelector('[data-field="available"]').textContent = String(ev.available);
-  card.querySelector('[data-field="capacitySub"]').textContent = `of ${ev.capacity} seats available`;
+  card.querySelector('[data-field="capacity"]').textContent = String(ev.capacity);
+  card.querySelector('[data-field="confirmed"]').textContent = String(ev.confirmed);
+  card.querySelector('[data-field="activeHolds"]').textContent = String(ev.active_holds);
+
+  const progressBar = card.querySelector('[data-field="progressBar"]');
+  progressBar.setAttribute('aria-valuemax', String(ev.capacity));
+  progressBar.setAttribute('aria-valuenow', String(ev.confirmed + ev.active_holds));
+
   card.querySelector('[data-field="segConfirmed"]').style.width = confirmedPct;
   card.querySelector('[data-field="segHeld"]').style.width = heldPct;
   card.querySelector('[data-field="confirmedText"]').textContent = `${ev.confirmed} confirmed`;
   card.querySelector('[data-field="heldText"]').textContent = `${ev.active_holds} held`;
-  card.querySelector('[data-field="freeText"]').textContent = `${ev.available} free`;
+  card.querySelector('[data-field="freeText"]').textContent = `${ev.available} available`;
 
   updateCardHoldStrip(card, ev, activeHold);
 }

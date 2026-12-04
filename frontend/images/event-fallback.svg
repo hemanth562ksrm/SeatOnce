@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="SeatOnce Event">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#4338ca" />
+      <stop offset="55%" stop-color="#4f46e5" />
+      <stop offset="100%" stop-color="#7c3aed" />
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.03" />
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#bg)" />
+  <circle cx="680" cy="95" r="140" fill="url(#glow)" />
+  <circle cx="130" cy="380" r="170" fill="url(#glow)" />
+  <g transform="translate(340, 145)" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" opacity="0.92">
+    <path d="M20 44V20a10 10 0 0 1 10-10h60a10 10 0 0 1 10 10v24" />
+    <rect x="8" y="44" width="104" height="36" rx="8" />
+    <path d="M22 80v28M98 80v28" />
+  </g>
+  <text x="400" y="305" text-anchor="middle" fill="#ffffff" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="28" font-weight="700" letter-spacing="0.5">SeatOnce Event</text>
+  <text x="400" y="338" text-anchor="middle" fill="#e0e7ff" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="16" font-weight="500">Live Seat Availability &amp; Instant Hold</text>
+</svg>

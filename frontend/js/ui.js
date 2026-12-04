@@ -240,6 +240,49 @@ export function renderEmptyState(container, { message, ctaText, ctaHref, onCtaCl
   );
 }
 
+export const FALLBACK_EVENT_IMAGE = '/images/event-fallback.svg';
+
+export function isValidHttpUrl(value) {
+  if (!value) return true;
+  if (value.length > 500) return false;
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+export function applyEventImage(imgEl, imageUrl, eventName) {
+  imgEl.alt = eventName ? `${eventName} cover` : 'Event cover';
+  const targetSrc = imageUrl && isValidHttpUrl(imageUrl) ? imageUrl : FALLBACK_EVENT_IMAGE;
+
+  if (!imgEl.dataset.fallbackWired) {
+    imgEl.dataset.fallbackWired = 'true';
+    imgEl.addEventListener('error', () => {
+      if (imgEl.dataset.fallbackApplied === 'true') return;
+      imgEl.dataset.fallbackApplied = 'true';
+      imgEl.src = FALLBACK_EVENT_IMAGE;
+    });
+  }
+
+  if (imgEl.dataset.requestedSrc !== targetSrc) {
+    imgEl.dataset.requestedSrc = targetSrc;
+    imgEl.dataset.fallbackApplied = targetSrc === FALLBACK_EVENT_IMAGE ? 'true' : 'false';
+    imgEl.src = targetSrc;
+  }
+}
+
+export function formatEventDate(dateIso) {
+  if (!dateIso) return 'Date TBA';
+  const d = new Date(dateIso);
+  if (Number.isNaN(d.getTime())) return 'Date TBA';
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(d);
+}
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
