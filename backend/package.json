@@ -10,6 +10,7 @@
     "start": "node src/server.js",
     "migrate": "node -e \"require('dotenv').config(); const { createPool } = require('./src/db'); const { migrate } = require('./src/migrate'); const pool = createPool(); migrate(pool).then(() => { console.log('Migrations applied'); return pool.end(); }).catch((e) => { console.error(e); process.exit(1); });\"",
     "test": "jest --runInBand",
+    "verify": "node scripts/verify.js",
     "loadtest": "node scripts/loadtest.js"
   },
   "dependencies": {
