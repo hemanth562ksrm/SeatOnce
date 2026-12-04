@@ -1,7 +1,7 @@
-import { isLoggedIn, renderNavbar } from './auth.js';
+import { getHomeForRole, isLoggedIn, renderNavbar } from './auth.js';
 
 if (isLoggedIn()) {
-  window.location.replace('/events.html');
+  window.location.replace(getHomeForRole());
 } else {
   renderNavbar('home');
 }

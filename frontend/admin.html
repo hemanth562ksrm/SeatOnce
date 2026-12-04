@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Dashboard — SeatOnce</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div class="page-header">
+      <div>
+        <h1 class="page-title">Admin dashboard</h1>
+        <p class="page-subtitle">Manage your events, inspect reservations, and monitor live reconciliation.</p>
+      </div>
+      <a href="/create-event.html" class="btn btn-primary">Create event</a>
+    </div>
+
+    <section id="admin-summary" class="kpi-grid" aria-label="Organizer event totals"></section>
+
+    <section id="edit-event-panel" class="card stack-md hidden" style="margin-bottom: 24px;" aria-live="polite">
+      <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 12px;">
+        <h2 class="card-title">Edit event</h2>
+        <button id="cancel-edit-btn" type="button" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <form id="edit-event-form" class="form-grid" novalidate>
+        <div class="field">
+          <label for="edit-event-name">Event name (3–100 characters)</label>
+          <input id="edit-event-name" class="input" type="text" required minlength="3" maxlength="100" />
+        </div>
+        <div class="field">
+          <label for="edit-event-capacity">Capacity (1–100,000)</label>
+          <input id="edit-event-capacity" class="input" type="number" required min="1" max="100000" step="1" />
+        </div>
+        <div class="booking-actions">
+          <button id="save-edit-btn" type="submit" class="btn btn-primary">Save changes</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="reservations-panel" class="card stack-md hidden" style="margin-bottom: 24px;" aria-live="polite">
+      <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <h2 id="res-panel-title" class="card-title">Event reservations</h2>
+          <p id="res-panel-stats" class="small muted" style="margin: 4px 0 0;"></p>
+        </div>
+        <button id="close-res-btn" type="button" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <div id="event-reservations-list" class="stack-sm"></div>
+    </section>
+
+    <section id="admin-events" class="stack-md" aria-live="polite"></section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">SeatOnce</div>
+  </footer>
+
+  <script type="module" src="/js/admin.js"></script>
+</body>
+</html>

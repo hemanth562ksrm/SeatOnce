@@ -1,5 +1,5 @@
 import { apiRequest } from './api.js';
-import { requireAuth, renderNavbar } from './auth.js';
+import { getUser, isAdmin, requireAuth, renderNavbar } from './auth.js';
 import { getRemainingSeconds, startCountdown, syncServerClock } from './countdown.js';
 import { confirmDialog, copyText, setButtonLoading, showToast } from './ui.js';
 
@@ -216,6 +216,12 @@ async function loadEvent() {
 }
 
 async function loadReconcile() {
+  const user = getUser();
+  if (!isAdmin() || !currentEvent || currentEvent.organiser_id !== user?.id) {
+    reconcileBadgeEl.classList.add('hidden');
+    return;
+  }
+  reconcileBadgeEl.classList.remove('hidden');
   const rec = await apiRequest(`/events/${encodeURIComponent(eventId)}/reconcile`);
   renderReconcile(rec);
 }
@@ -355,7 +361,8 @@ async function init() {
   }
 
   try {
-    await Promise.all([loadEvent(), loadReconcile(), loadExistingHold()]);
+    await loadEvent();
+    await Promise.all([loadReconcile(), loadExistingHold()]);
     skeletonEl.classList.add('hidden');
     contentEl.classList.remove('hidden');
     pollTimer = setInterval(refreshEventState, 4000);

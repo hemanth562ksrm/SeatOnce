@@ -22,6 +22,14 @@ export function isLoggedIn() {
   return Boolean(memoryToken && memoryUser);
 }
 
+export function isAdmin() {
+  return Boolean(isLoggedIn() && memoryUser.role === 'ADMIN');
+}
+
+export function getHomeForRole(user = memoryUser) {
+  return user && user.role === 'ADMIN' ? '/admin.html' : '/events.html';
+}
+
 export function setSession({ token, user }) {
   memoryToken = token || '';
   memoryUser = user || null;
@@ -47,6 +55,15 @@ export function clearSession() {
 export function requireAuth() {
   if (!isLoggedIn()) {
     window.location.replace('/login.html');
+    return false;
+  }
+  return true;
+}
+
+export function requireAdmin() {
+  if (!requireAuth()) return false;
+  if (!isAdmin()) {
+    window.location.replace('/events.html');
     return false;
   }
   return true;
@@ -84,8 +101,7 @@ export function renderNavbar(activePage = '') {
 
   const brand = document.createElement('a');
   brand.className = 'brand';
-  brand.href = isLoggedIn() ? '/events.html' : '/';
-  // Seat / ticket icon
+  brand.href = isLoggedIn() ? getHomeForRole() : '/';
   const seatSvg = createSvgIcon(
     'M5 10V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M4 10h16a1 1 0 0 1 1 1v4H3v-4a1 1 0 0 1 1-1ZM5 15v5M19 15v5',
     'brand-icon',
@@ -114,11 +130,18 @@ export function renderNavbar(activePage = '') {
   links.setAttribute('aria-label', 'Main navigation');
 
   if (isLoggedIn()) {
-    const items = [
-      { key: 'events', label: 'Events', href: '/events.html' },
-      { key: 'create-event', label: 'Create event', href: '/create-event.html' },
-      { key: 'my-bookings', label: 'My bookings', href: '/my-bookings.html' },
-    ];
+    const items = isAdmin()
+      ? [
+          { key: 'admin', label: 'Admin dashboard', href: '/admin.html' },
+          { key: 'create-event', label: 'Create event', href: '/create-event.html' },
+          { key: 'events', label: 'Browse events', href: '/events.html' },
+          { key: 'my-bookings', label: 'My bookings', href: '/my-bookings.html' },
+        ]
+      : [
+          { key: 'events', label: 'Events', href: '/events.html' },
+          { key: 'my-bookings', label: 'My bookings', href: '/my-bookings.html' },
+        ];
+
     for (const item of items) {
       const a = document.createElement('a');
       a.href = item.href;
@@ -136,6 +159,11 @@ export function renderNavbar(activePage = '') {
     userName.className = 'nav-user-name';
     userName.textContent = memoryUser?.name || memoryUser?.email || '';
     userBox.appendChild(userName);
+
+    const rolePill = document.createElement('span');
+    rolePill.className = 'role-pill';
+    rolePill.textContent = memoryUser?.role || 'USER';
+    userBox.appendChild(rolePill);
 
     const logoutBtn = document.createElement('button');
     logoutBtn.type = 'button';

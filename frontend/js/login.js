@@ -1,9 +1,9 @@
 import { apiRequest } from './api.js';
-import { isLoggedIn, setSession, renderNavbar } from './auth.js';
+import { getHomeForRole, isLoggedIn, setSession, renderNavbar } from './auth.js';
 import { setButtonLoading, showToast, svgIcon } from './ui.js';
 
 if (isLoggedIn()) {
-  window.location.replace('/events.html');
+  window.location.replace(getHomeForRole());
 }
 
 renderNavbar('login');
@@ -70,7 +70,7 @@ form.addEventListener('submit', async (e) => {
       body: JSON.stringify({ email, password }),
     });
     setSession(data);
-    window.location.replace('/events.html');
+    window.location.replace(getHomeForRole(data.user));
   } catch (err) {
     setFormAlert(err.message);
     showToast(err.message, 'error');

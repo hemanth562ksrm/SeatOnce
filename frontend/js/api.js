@@ -23,6 +23,9 @@ export function mapErrorMessage(status, data, path) {
     }
     return 'Please log in again';
   }
+  if (status === 403) {
+    return (data && data.error) || 'You do not have permission for this action';
+  }
   if (status === 404) {
     return 'Not found';
   }

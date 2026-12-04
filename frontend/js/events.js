@@ -1,5 +1,5 @@
 import { apiRequest } from './api.js';
-import { requireAuth, renderNavbar } from './auth.js';
+import { isAdmin, requireAuth, renderNavbar } from './auth.js';
 import { getRemainingSeconds, startCountdown, syncServerClock } from './countdown.js';
 import {
   confirmDialog,
@@ -15,6 +15,11 @@ if (!requireAuth()) {
 }
 
 renderNavbar('events');
+
+const createCta = document.getElementById('create-event-cta');
+if (createCta && isAdmin()) {
+  createCta.classList.remove('hidden');
+}
 
 const grid = document.getElementById('events-grid');
 let hasLoadedOnce = false;
@@ -299,8 +304,8 @@ function renderEvents(events, reservations) {
     grid.className = '';
     renderEmptyState(grid, {
       message: 'No events have been created yet.',
-      ctaText: 'Create the first event',
-      ctaHref: '/create-event.html',
+      ctaText: isAdmin() ? 'Create the first event' : 'View my bookings',
+      ctaHref: isAdmin() ? '/create-event.html' : '/my-bookings.html',
     });
     return;
   }

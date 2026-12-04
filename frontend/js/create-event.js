@@ -1,9 +1,9 @@
 import { apiRequest } from './api.js';
-import { requireAuth, renderNavbar } from './auth.js';
+import { requireAdmin, renderNavbar } from './auth.js';
 import { setButtonLoading, showToast, svgIcon } from './ui.js';
 
-if (!requireAuth()) {
-  throw new Error('Unauthorized');
+if (!requireAdmin()) {
+  throw new Error('Forbidden');
 }
 
 renderNavbar('create-event');
@@ -67,11 +67,11 @@ form.addEventListener('submit', async (e) => {
 
   setButtonLoading(submitBtn, true, 'Creating...');
   try {
-    const created = await apiRequest('/events', {
+    await apiRequest('/events', {
       method: 'POST',
       body: JSON.stringify({ name, capacity }),
     });
-    window.location.replace(`/event.html?id=${encodeURIComponent(created.id)}`);
+    window.location.replace('/admin.html');
   } catch (err) {
     setFormAlert(err.message);
     showToast(err.message, 'error');

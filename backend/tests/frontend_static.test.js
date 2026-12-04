@@ -29,6 +29,8 @@ describe('Static frontend delivery', () => {
       ['/create-event.html', 'Create event'],
       ['/my-bookings', 'My bookings'],
       ['/my-bookings.html', 'My bookings'],
+      ['/admin', 'Admin dashboard'],
+      ['/admin.html', 'Admin dashboard'],
     ];
 
     for (const [route, expectedText] of pages) {
@@ -64,6 +66,7 @@ describe('Static frontend delivery', () => {
       '/js/event.js',
       '/js/create-event.js',
       '/js/my-bookings.js',
+      '/js/admin.js',
     ]) {
       const res = await request(app).get(script);
       expect(res.status).toBe(200);
