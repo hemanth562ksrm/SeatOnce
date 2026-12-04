@@ -13,51 +13,53 @@
         <span class="brand-name">SeatOnce</span>
         <span class="brand-tag">Concurrency-Safe Booking</span>
       </div>
-      <div id="user-bar" class="user-bar hidden">
+      <nav id="user-bar" class="user-bar hidden" aria-label="Account navigation">
         <span id="user-email" class="user-email"></span>
-        <button id="nav-events" type="button" class="btn btn-secondary active">Events</button>
-        <button id="nav-bookings" type="button" class="btn btn-secondary">My Bookings</button>
-        <button id="logout-btn" type="button" class="btn btn-outline">Logout</button>
-      </div>
+        <div class="nav-buttons">
+          <button id="nav-events" type="button" class="btn btn-secondary active">Events</button>
+          <button id="nav-bookings" type="button" class="btn btn-secondary">My Bookings</button>
+          <button id="logout-btn" type="button" class="btn btn-outline">Logout</button>
+        </div>
+      </nav>
     </div>
   </header>
 
   <main class="container">
-    <div id="banner" class="banner hidden" role="alert"></div>
+    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
 
     <!-- Auth Section -->
     <section id="auth-section" class="grid-2">
       <div class="card">
         <h2>Log In</h2>
         <form id="login-form" class="stack">
-          <label>
+          <label for="login-email">
             Email
-            <input type="email" id="login-email" required autocomplete="email" />
+            <input type="email" id="login-email" required autocomplete="email" placeholder="you@example.com" />
           </label>
-          <label>
+          <label for="login-password">
             Password
             <input type="password" id="login-password" required autocomplete="current-password" />
           </label>
-          <button type="submit" class="btn btn-primary">Log In</button>
+          <button id="login-submit" type="submit" class="btn btn-primary">Log In</button>
         </form>
       </div>
 
       <div class="card">
         <h2>Sign Up</h2>
         <form id="signup-form" class="stack">
-          <label>
+          <label for="signup-name">
             Name
-            <input type="text" id="signup-name" required maxlength="200" />
+            <input type="text" id="signup-name" required maxlength="200" placeholder="Your name" />
           </label>
-          <label>
+          <label for="signup-email">
             Email
-            <input type="email" id="signup-email" required autocomplete="email" />
+            <input type="email" id="signup-email" required autocomplete="email" placeholder="you@example.com" />
           </label>
-          <label>
-            Password (min 8 chars)
+          <label for="signup-password">
+            Password (min 8 characters)
             <input type="password" id="signup-password" required minlength="8" autocomplete="new-password" />
           </label>
-          <button type="submit" class="btn btn-primary">Create Account</button>
+          <button id="signup-submit" type="submit" class="btn btn-primary">Create Account</button>
         </form>
       </div>
     </section>
@@ -67,29 +69,40 @@
       <div class="card">
         <h2>Create Event</h2>
         <form id="create-event-form" class="row-form">
-          <label>
+          <label for="event-name">
             Event Name
             <input type="text" id="event-name" required maxlength="200" placeholder="Concert / Bus / Workshop" />
           </label>
-          <label>
-            Capacity (1 - 100000)
+          <label for="event-capacity">
+            Capacity (1–100000)
             <input type="number" id="event-capacity" required min="1" max="100000" value="10" />
           </label>
-          <button type="submit" class="btn btn-primary">Create Event</button>
+          <button id="create-event-submit" type="submit" class="btn btn-primary">Create Event</button>
         </form>
       </div>
 
-      <div id="active-hold-card" class="card highlight-card hidden">
+      <!-- Active Hold Card -->
+      <div id="active-hold-card" class="card highlight-card hidden" aria-live="polite">
         <div class="card-header">
           <h2>Active Hold</h2>
           <span id="active-hold-ttl" class="ttl-badge"></span>
         </div>
-        <p id="active-hold-info" class="muted"></p>
+        <p id="active-hold-info" class="hold-summary"></p>
         <p id="active-hold-key" class="mono small muted"></p>
         <div class="actions">
           <button id="active-hold-confirm-btn" type="button" class="btn btn-primary">Confirm Booking</button>
           <button id="active-hold-cancel-btn" type="button" class="btn btn-danger">Cancel Hold</button>
         </div>
+      </div>
+
+      <!-- Confirmed Booking Reference Card -->
+      <div id="booking-receipt-card" class="card receipt-card hidden" aria-live="polite">
+        <div class="card-header">
+          <h2>Booking Confirmed</h2>
+          <button id="dismiss-receipt-btn" type="button" class="btn btn-outline btn-sm">Dismiss</button>
+        </div>
+        <p id="booking-receipt-ref" class="mono receipt-ref"></p>
+        <p id="booking-receipt-meta" class="small muted"></p>
       </div>
 
       <div class="section-header">
