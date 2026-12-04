@@ -9,6 +9,7 @@ const configSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   SWEEPER_INTERVAL_MS: z.coerce.number().int().min(1000).default(12000),
   PG_POOL_MAX: z.coerce.number().int().min(1).default(25),
+  ADMIN_INVITE_CODE: z.string().trim().optional(),
 });
 
 function loadConfig(env = process.env) {
@@ -21,6 +22,7 @@ function loadConfig(env = process.env) {
     PORT: env.PORT || undefined,
     SWEEPER_INTERVAL_MS: env.SWEEPER_INTERVAL_MS || undefined,
     PG_POOL_MAX: env.PG_POOL_MAX || undefined,
+    ADMIN_INVITE_CODE: env.ADMIN_INVITE_CODE || undefined,
   });
 
   if (!parsed.success) {
@@ -39,6 +41,7 @@ function loadConfig(env = process.env) {
     port: parsed.data.PORT,
     sweeperIntervalMs: parsed.data.SWEEPER_INTERVAL_MS,
     pgPoolMax: parsed.data.PG_POOL_MAX,
+    adminInviteCode: parsed.data.ADMIN_INVITE_CODE || '',
   };
 }
 

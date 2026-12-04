@@ -12,6 +12,7 @@
     "test": "jest --runInBand",
     "verify": "node scripts/verify.js",
     "seed": "node scripts/seed.js",
+    "create-admin": "node scripts/create-admin.js",
     "loadtest": "node scripts/loadtest.js"
   },
   "dependencies": {
