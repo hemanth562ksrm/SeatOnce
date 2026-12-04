@@ -80,6 +80,35 @@ function createEventsRouter(pool, config) {
     }
   });
 
+  router.get('/events/:id/reconcile', async (req, res, next) => {
+    try {
+      const eventId = uuidSchema.parse(req.params.id);
+      const event = await getEventAvailability(pool, eventId);
+      if (!event) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
+
+      const balanced =
+        event.available === event.capacity - event.active_holds - event.confirmed &&
+        event.available >= 0 &&
+        event.active_holds >= 0 &&
+        event.confirmed >= 0;
+
+      return res.status(200).json({
+        event_id: event.id,
+        name: event.name,
+        capacity: event.capacity,
+        active_holds: event.active_holds,
+        confirmed: event.confirmed,
+        available: event.available,
+        balanced,
+        server_time: event.server_time,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   return router;
 }
 

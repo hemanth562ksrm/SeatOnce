@@ -48,6 +48,44 @@ function createReservationsRouter(pool) {
     }
   });
 
+  router.get('/me/reservations', async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        `WITH t AS (SELECT clock_timestamp() AS now_ts)
+         SELECT
+           r.id,
+           r.event_id,
+           e.name AS event_name,
+           r.user_id,
+           r.seats,
+           CASE
+             WHEN r.status = 'held' AND r.expires_at <= t.now_ts THEN 'expired'
+             ELSE r.status
+           END AS status,
+           CASE
+             WHEN r.status = 'held' AND r.expires_at > t.now_ts
+               THEN GREATEST(0, ROUND(EXTRACT(EPOCH FROM (r.expires_at - t.now_ts))::numeric, 3))::float
+             ELSE 0
+           END AS remaining_ttl_seconds,
+           r.expires_at,
+           r.created_at,
+           r.confirmed_at,
+           r.cancelled_at,
+           t.now_ts AS server_time
+         FROM reservations r
+         CROSS JOIN t
+         JOIN events e ON e.id = r.event_id
+         WHERE r.user_id = $1
+         ORDER BY r.created_at DESC, r.id ASC`,
+        [req.user.id]
+      );
+
+      return res.status(200).json({ reservations: result.rows });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   return router;
 }
 
