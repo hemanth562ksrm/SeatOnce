@@ -1,5 +1,6 @@
 const { createPool } = require('../../src/db');
 const { loadConfig } = require('../../src/config');
+const { createApp } = require('../../src/app');
 
 function getTestConfig(overrides = {}) {
   return loadConfig({
@@ -22,8 +23,15 @@ async function resetDb(pool) {
   await pool.query('TRUNCATE TABLE idempotency_keys, reservations, events, users CASCADE');
 }
 
+function buildTestApp(pool, configOverrides = {}) {
+  const config = getTestConfig(configOverrides);
+  const app = createApp({ pool, config });
+  return { app, config };
+}
+
 module.exports = {
   getTestConfig,
   createTestPool,
   resetDb,
+  buildTestApp,
 };
