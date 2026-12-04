@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SeatOnce — Event Seat Booking</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand">
+        <span class="brand-name">SeatOnce</span>
+        <span class="brand-tag">Concurrency-Safe Booking</span>
+      </div>
+      <div id="user-bar" class="user-bar hidden">
+        <span id="user-email" class="user-email"></span>
+        <button id="nav-events" type="button" class="btn btn-secondary active">Events</button>
+        <button id="nav-bookings" type="button" class="btn btn-secondary">My Bookings</button>
+        <button id="logout-btn" type="button" class="btn btn-outline">Logout</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="banner" class="banner hidden" role="alert"></div>
+
+    <!-- Auth Section -->
+    <section id="auth-section" class="grid-2">
+      <div class="card">
+        <h2>Log In</h2>
+        <form id="login-form" class="stack">
+          <label>
+            Email
+            <input type="email" id="login-email" required autocomplete="email" />
+          </label>
+          <label>
+            Password
+            <input type="password" id="login-password" required autocomplete="current-password" />
+          </label>
+          <button type="submit" class="btn btn-primary">Log In</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2>Sign Up</h2>
+        <form id="signup-form" class="stack">
+          <label>
+            Name
+            <input type="text" id="signup-name" required maxlength="200" />
+          </label>
+          <label>
+            Email
+            <input type="email" id="signup-email" required autocomplete="email" />
+          </label>
+          <label>
+            Password (min 8 chars)
+            <input type="password" id="signup-password" required minlength="8" autocomplete="new-password" />
+          </label>
+          <button type="submit" class="btn btn-primary">Create Account</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Events Section -->
+    <section id="events-section" class="hidden stack-lg">
+      <div class="card">
+        <h2>Create Event</h2>
+        <form id="create-event-form" class="row-form">
+          <label>
+            Event Name
+            <input type="text" id="event-name" required maxlength="200" placeholder="Concert / Bus / Workshop" />
+          </label>
+          <label>
+            Capacity (1 - 100000)
+            <input type="number" id="event-capacity" required min="1" max="100000" value="10" />
+          </label>
+          <button type="submit" class="btn btn-primary">Create Event</button>
+        </form>
+      </div>
+
+      <div id="active-hold-card" class="card highlight-card hidden">
+        <div class="card-header">
+          <h2>Active Hold</h2>
+          <span id="active-hold-ttl" class="ttl-badge"></span>
+        </div>
+        <p id="active-hold-info" class="muted"></p>
+        <p id="active-hold-key" class="mono small muted"></p>
+        <div class="actions">
+          <button id="active-hold-confirm-btn" type="button" class="btn btn-primary">Confirm Booking</button>
+          <button id="active-hold-cancel-btn" type="button" class="btn btn-danger">Cancel Hold</button>
+        </div>
+      </div>
+
+      <div class="section-header">
+        <h2>Events <span class="muted small">(auto-refreshes every 4s)</span></h2>
+        <button id="refresh-events-btn" type="button" class="btn btn-outline">Refresh Now</button>
+      </div>
+      <div id="events-list" class="stack"></div>
+    </section>
+
+    <!-- My Bookings Section -->
+    <section id="bookings-section" class="hidden stack-lg">
+      <div class="section-header">
+        <h2>My Holds &amp; Bookings</h2>
+        <button id="refresh-bookings-btn" type="button" class="btn btn-outline">Refresh</button>
+      </div>
+      <div id="bookings-list" class="stack"></div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
