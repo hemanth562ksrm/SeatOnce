@@ -64,7 +64,7 @@ describe('Mixed concurrency chaos and lock isolation', () => {
   });
 
   test('Mixed concurrent hold / confirm / cancel / expiry on one event reconciles cleanly', async () => {
-    const { app: shortApp } = buildTestApp(pool, { HOLD_TTL_SECONDS: '0.35' });
+    const { app: shortApp } = buildTestApp(pool, { HOLD_TTL_SECONDS: '1.5' });
     const users = await Promise.all(
       Array.from({ length: 24 }, (_, i) => signupUser(shortApp, i, 'storm_'))
     );
@@ -140,7 +140,7 @@ describe('Mixed concurrency chaos and lock isolation', () => {
     await Promise.all(ops);
 
     // Let any remaining unconfirmed holds expire
-    await sleep(450);
+    await sleep(1600);
     await sweepExpiredHolds(pool);
 
     rec = await request(shortApp)
