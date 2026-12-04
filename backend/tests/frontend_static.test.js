@@ -56,7 +56,8 @@ describe('Static frontend delivery', () => {
 
     const fallbackImg = await request(app).get('/images/event-fallback.svg');
     expect(fallbackImg.status).toBe(200);
-    expect(fallbackImg.text).toContain('SeatOnce Event');
+    expect(fallbackImg.headers['content-type']).toContain('image/svg+xml');
+    expect(fallbackImg.body.toString('utf8')).toContain('SeatOnce Event');
 
     for (const script of [
       '/js/api.js',
