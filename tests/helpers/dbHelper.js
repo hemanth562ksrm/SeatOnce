@@ -1,3 +1,4 @@
+const request = require('supertest');
 const { createPool } = require('../../src/db');
 const { loadConfig } = require('../../src/config');
 const { createApp } = require('../../src/app');
@@ -29,9 +30,35 @@ function buildTestApp(pool, configOverrides = {}) {
   return { app, config };
 }
 
+async function signupUser(app, idx, prefix = 'user') {
+  const email = `${prefix}${idx}@example.com`;
+  const res = await request(app).post('/auth/signup').send({
+    email,
+    password: 'Password123',
+    name: `User ${idx}`,
+  });
+  if (res.status !== 201) {
+    throw new Error(`Signup failed: ${res.status} ${JSON.stringify(res.body)}`);
+  }
+  return res.body;
+}
+
+async function createEvent(app, token, name = 'Concert', capacity = 10) {
+  const res = await request(app)
+    .post('/events')
+    .set('Authorization', `Bearer ${token}`)
+    .send({ name, capacity });
+  if (res.status !== 201) {
+    throw new Error(`Create event failed: ${res.status} ${JSON.stringify(res.body)}`);
+  }
+  return res.body;
+}
+
 module.exports = {
   getTestConfig,
   createTestPool,
   resetDb,
   buildTestApp,
+  signupUser,
+  createEvent,
 };
