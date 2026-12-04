@@ -21,7 +21,9 @@ function createTestPool(max = 30) {
 }
 
 async function resetDb(pool) {
-  await pool.query('TRUNCATE TABLE idempotency_keys, reservations, events, users CASCADE');
+  await pool.query(
+    'TRUNCATE TABLE reservation_seats, seats, idempotency_keys, reservations, events, users CASCADE'
+  );
 }
 
 function buildTestApp(pool, configOverrides = {}) {

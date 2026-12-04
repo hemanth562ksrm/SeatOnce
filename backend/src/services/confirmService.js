@@ -99,6 +99,22 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
         [holdId, userId, nowTs]
       );
 
+      await client.query(
+        `UPDATE reservation_seats
+         SET status = 'confirmed'
+         WHERE reservation_id = $1`,
+        [holdId]
+      );
+
+      const seatsRes = await client.query(
+        `SELECT s.seat_code
+         FROM reservation_seats rs
+         JOIN seats s ON s.id = rs.seat_id
+         WHERE rs.reservation_id = $1
+         ORDER BY s.seat_index ASC`,
+        [holdId]
+      );
+
       const updated = updateRes.rows[0];
       const responseBody = JSON.parse(
         JSON.stringify({
@@ -106,6 +122,7 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
           event_id: updated.event_id,
           user_id: updated.user_id,
           seats: updated.seats,
+          seat_ids: seatsRes.rows.map((r) => r.seat_code),
           status: updated.status,
           expires_at: updated.expires_at,
           created_at: updated.created_at,

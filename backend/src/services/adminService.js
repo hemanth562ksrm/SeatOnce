@@ -1,6 +1,7 @@
 const { withTransaction } = require('../db');
 const { AppError } = require('../middleware/errorHandler');
 const { getEventAvailability } = require('./eventQueries');
+const { expireStaleHoldsForEvent, generateSeatsForEvent } = require('./seatService');
 
 /**
  * Updates an event's name and/or capacity for its organizer.
@@ -24,6 +25,7 @@ async function updateEventForOrganiser(pool, { eventId, organiserId, name, capac
 
     const timeRes = await client.query('SELECT clock_timestamp()::text AS now_ts');
     const nowTs = timeRes.rows[0].now_ts;
+    await expireStaleHoldsForEvent(client, eventId, nowTs);
 
     if (capacity !== undefined) {
       const availability = await getEventAvailability(client, eventId, nowTs);
@@ -33,6 +35,26 @@ async function updateEventForOrganiser(pool, { eventId, organiserId, name, capac
           'CAPACITY_BELOW_IN_USE',
           `Cannot set capacity (${capacity}) below current confirmed and held seats (${availability.seats_in_use})`
         );
+      }
+
+      if (capacity < current.capacity) {
+        // Ensure no active hold or booking sits on a seat beyond the new capacity
+        const activeTailRes = await client.query(
+          `SELECT s.seat_code
+           FROM seats s
+           JOIN reservation_seats rs ON rs.seat_id = s.id
+           WHERE s.event_id = $1
+             AND s.seat_index > $2
+             AND (rs.status = 'confirmed' OR (rs.status = 'held' AND rs.expires_at > $3::timestamptz))`,
+          [eventId, capacity, nowTs]
+        );
+        if (activeTailRes.rows.length > 0) {
+          throw new AppError(
+            409,
+            'CAPACITY_BELOW_IN_USE',
+            `Cannot reduce capacity while tail seats (${activeTailRes.rows.map((r) => r.seat_code).join(', ')}) are held or booked`
+          );
+        }
       }
     }
 
@@ -46,6 +68,24 @@ async function updateEventForOrganiser(pool, { eventId, organiserId, name, capac
       'UPDATE events SET name = $1, capacity = $2, image_url = $3, event_date = $4, location = $5 WHERE id = $6',
       [nextName, nextCapacity, nextImageUrl, nextEventDate, nextLocation, eventId]
     );
+
+    if (nextCapacity > current.capacity) {
+      await generateSeatsForEvent(client, eventId, nextCapacity, {
+        startIndex: current.capacity + 1,
+      });
+    } else if (nextCapacity < current.capacity) {
+      await client.query(
+        `DELETE FROM reservation_seats
+         WHERE seat_id IN (
+           SELECT id FROM seats WHERE event_id = $1 AND seat_index > $2
+         )`,
+        [eventId, nextCapacity]
+      );
+      await client.query(
+        'DELETE FROM seats WHERE event_id = $1 AND seat_index > $2',
+        [eventId, nextCapacity]
+      );
+    }
 
     const updated = await getEventAvailability(client, eventId, nowTs);
     return {
@@ -204,6 +244,16 @@ async function getOrganiserEventReservations(pool, { eventId, organiserId }) {
        u.name AS user_name,
        u.email AS user_email,
        r.seats,
+       COALESCE(
+         ARRAY(
+           SELECT s.seat_code
+           FROM reservation_seats rs
+           JOIN seats s ON s.id = rs.seat_id
+           WHERE rs.reservation_id = r.id
+           ORDER BY s.seat_index ASC
+         ),
+         '{}'
+       ) AS seat_ids,
        CASE
          WHEN r.status = 'held' AND r.expires_at <= t.now_ts THEN 'expired'
          ELSE r.status

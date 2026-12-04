@@ -5,11 +5,20 @@
  */
 async function sweepExpiredHolds(pool) {
   const result = await pool.query(
-    `UPDATE reservations
-     SET status = 'expired'
-     WHERE status = 'held' AND expires_at <= clock_timestamp()`
+    `WITH expired AS (
+       UPDATE reservations
+       SET status = 'expired'
+       WHERE status = 'held' AND expires_at <= clock_timestamp()
+       RETURNING id
+     ),
+     seat_updates AS (
+       UPDATE reservation_seats
+       SET status = 'expired'
+       WHERE reservation_id IN (SELECT id FROM expired)
+     )
+     SELECT COUNT(*)::int AS count FROM expired`
   );
-  return result.rowCount;
+  return result.rows[0]?.count || 0;
 }
 
 function startSweeper(pool, intervalMs = 12000) {

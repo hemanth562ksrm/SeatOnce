@@ -1,12 +1,13 @@
 const { withTransaction } = require('../db');
 const { AppError } = require('../middleware/errorHandler');
 
-function formatReservation(row) {
+function formatReservation(row, seatIds = []) {
   return {
     id: row.id,
     event_id: row.event_id,
     user_id: row.user_id,
     seats: row.seats,
+    seat_ids: seatIds,
     status: row.status,
     expires_at: row.expires_at,
     created_at: row.created_at,
@@ -56,6 +57,16 @@ async function cancelReservation(pool, { reservationId, userId }) {
       throw new AppError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found');
     }
 
+    const seatsRes = await client.query(
+      `SELECT s.seat_code
+       FROM reservation_seats rs
+       JOIN seats s ON s.id = rs.seat_id
+       WHERE rs.reservation_id = $1
+       ORDER BY s.seat_index ASC`,
+      [reservationId]
+    );
+    const seatIds = seatsRes.rows.map((r) => r.seat_code);
+
     const current = resRowResult.rows[0];
     const isActive =
       current.status === 'confirmed' || (current.status === 'held' && !current.is_expired);
@@ -68,7 +79,13 @@ async function cancelReservation(pool, { reservationId, userId }) {
          RETURNING id, event_id, user_id, seats, status, expires_at, created_at, confirmed_at, cancelled_at`,
         [reservationId, userId, nowTs]
       );
-      return formatReservation(updateRes.rows[0]);
+      await client.query(
+        `UPDATE reservation_seats
+         SET status = 'cancelled'
+         WHERE reservation_id = $1`,
+        [reservationId]
+      );
+      return formatReservation(updateRes.rows[0], seatIds);
     }
 
     if (current.status === 'held' && current.is_expired) {
@@ -79,10 +96,16 @@ async function cancelReservation(pool, { reservationId, userId }) {
          RETURNING id, event_id, user_id, seats, status, expires_at, created_at, confirmed_at, cancelled_at`,
         [reservationId, userId]
       );
-      return formatReservation(expRes.rows[0]);
+      await client.query(
+        `UPDATE reservation_seats
+         SET status = 'expired'
+         WHERE reservation_id = $1`,
+        [reservationId]
+      );
+      return formatReservation(expRes.rows[0], seatIds);
     }
 
-    return formatReservation(current);
+    return formatReservation(current, seatIds);
   });
 }
 

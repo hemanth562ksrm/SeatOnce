@@ -1,7 +1,13 @@
 const express = require('express');
 const { z } = require('zod');
+const { withTransaction } = require('../db');
 const { queryEventsAvailability, getEventAvailability } = require('../services/eventQueries');
 const { createHold } = require('../services/holdService');
+const {
+  generateSeatsForEvent,
+  getEventSeatMap,
+  setSeatDisabledForOrganiser,
+} = require('../services/seatService');
 const {
   updateEventForOrganiser,
   deleteEventForOrganiser,
@@ -101,21 +107,54 @@ const updateEventSchema = z
 function createEventsRouter(pool, config) {
   const router = express.Router();
 
-  const holdSchema = z.object({
-    seats: z.number().int().min(1).max(config.maxPerHold),
-  });
+  const holdSchema = z
+    .object({
+      seats: z.number().int().min(1).max(config.maxPerHold).optional(),
+      seat_ids: z
+        .array(z.string().trim().min(2).max(16))
+        .min(1, 'Select at least 1 seat')
+        .max(config.maxPerHold, `You can hold at most ${config.maxPerHold} seats at once`)
+        .optional(),
+    })
+    .superRefine((val, ctx) => {
+      if (val.seats === undefined && val.seat_ids === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Provide seat_ids or seats',
+        });
+      }
+      if (val.seat_ids !== undefined) {
+        const normalized = val.seat_ids.map((s) => s.toUpperCase());
+        if (new Set(normalized).size !== normalized.length) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'Duplicate seat IDs are not allowed',
+          });
+        }
+        if (val.seats !== undefined && val.seats !== normalized.length) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            message: 'seats count must match seat_ids length',
+          });
+        }
+      }
+    });
 
-  // ADMIN only: create event (organiser_id comes strictly from JWT req.user.id)
+  // ADMIN only: create event + generate theatre seats transactionally
   router.post('/events', requireRole('ADMIN'), async (req, res, next) => {
     try {
       const { name, capacity, image_url, event_date, location } = createEventSchema.parse(req.body);
-      const result = await pool.query(
-        `INSERT INTO events (name, capacity, organiser_id, image_url, event_date, location)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, name, capacity, organiser_id, image_url, event_date, location, created_at`,
-        [name, capacity, req.user.id, image_url ?? null, event_date ?? null, location ?? null]
-      );
-      const event = result.rows[0];
+      const event = await withTransaction(pool, async (client) => {
+        const result = await client.query(
+          `INSERT INTO events (name, capacity, organiser_id, image_url, event_date, location)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id, name, capacity, organiser_id, image_url, event_date, location, created_at`,
+          [name, capacity, req.user.id, image_url ?? null, event_date ?? null, location ?? null]
+        );
+        const created = result.rows[0];
+        await generateSeatsForEvent(client, created.id, created.capacity);
+        return created;
+      });
       return res.status(201).json({
         ...event,
         active_holds: 0,
@@ -185,15 +224,53 @@ function createEventsRouter(pool, config) {
     }
   });
 
+  router.get('/events/:id/seats', async (req, res, next) => {
+    try {
+      const eventId = uuidSchema.parse(req.params.id);
+      const seatMap = await getEventSeatMap(pool, {
+        eventId,
+        callerUserId: req.user.id,
+      });
+      if (!seatMap) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
+      return res.status(200).json({
+        ...seatMap,
+        max_per_hold: config.maxPerHold,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.patch('/events/:id/seats/:seatCode', requireRole('ADMIN'), async (req, res, next) => {
+    try {
+      const eventId = uuidSchema.parse(req.params.id);
+      const seatCode = z.string().trim().min(2).max(16).parse(req.params.seatCode).toUpperCase();
+      const { is_disabled } = z.object({ is_disabled: z.boolean() }).parse(req.body);
+
+      const updated = await setSeatDisabledForOrganiser(pool, {
+        eventId,
+        organiserId: req.user.id,
+        seatCode,
+        isDisabled: is_disabled,
+      });
+      return res.status(200).json(updated);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
   router.post('/events/:id/hold', async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
-      const { seats } = holdSchema.parse(req.body);
+      const { seats, seat_ids } = holdSchema.parse(req.body);
 
       const hold = await createHold(pool, {
         eventId,
         userId: req.user.id,
         seats,
+        seatIds: seat_ids || null,
         ttlSeconds: config.holdTtlSeconds,
       });
 

@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const bcrypt = require('bcrypt');
 const { createPool } = require('../src/db');
 const { migrate } = require('../src/migrate');
+const { generateSeatsForEvent } = require('../src/services/seatService');
 
 const DEMO_ORGANISER_EMAIL = 'organiser@seatonce.demo';
 const DEMO_ORGANISER_NAME = 'SeatOnce Demo Organiser';
@@ -73,16 +74,19 @@ async function seed(pool) {
           [existing.id, ev.image_url, ev.event_date, ev.location]
         );
       }
+      await generateSeatsForEvent(pool, existing.id, ev.capacity);
       console.log(`[SKIP] "${ev.name}" already exists`);
       skipped++;
       continue;
     }
 
-    await pool.query(
+    const inserted = await pool.query(
       `INSERT INTO events (name, capacity, organiser_id, image_url, event_date, location)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id`,
       [ev.name, ev.capacity, organiserId, ev.image_url, ev.event_date, ev.location]
     );
+    await generateSeatsForEvent(pool, inserted.rows[0].id, ev.capacity);
     console.log(`[SEED] Created "${ev.name}" (capacity=${ev.capacity})`);
     created++;
   }

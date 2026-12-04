@@ -1,12 +1,15 @@
 const { withTransaction } = require('../db');
 const { AppError } = require('../middleware/errorHandler');
 const { getEventAvailability } = require('./eventQueries');
+const { expireStaleHoldsForEvent } = require('./seatService');
 
 /**
  * Atomically creates a seat hold for an event.
- * Lock order: events row (FOR UPDATE) -> read clock_timestamp() -> check derived availability -> insert hold.
+ * Lock order: events row (FOR UPDATE) -> read clock_timestamp() -> expire stale holds ->
+ *             check derived availability -> lock specific/available seats FOR UPDATE ->
+ *             insert reservation + reservation_seats.
  */
-async function createHold(pool, { eventId, userId, seats, ttlSeconds }) {
+async function createHold(pool, { eventId, userId, seats, seatIds = null, ttlSeconds }) {
   return withTransaction(pool, async (client) => {
     const eventRes = await client.query(
       'SELECT id, capacity FROM events WHERE id = $1 FOR UPDATE',
@@ -18,11 +21,14 @@ async function createHold(pool, { eventId, userId, seats, ttlSeconds }) {
     }
 
     const event = eventRes.rows[0];
-    if (seats > event.capacity) {
+    const requestedCodes = seatIds ? seatIds.map((s) => s.trim().toUpperCase()) : null;
+    const requestedCount = requestedCodes ? requestedCodes.length : seats;
+
+    if (requestedCount > event.capacity) {
       throw new AppError(
         400,
         'SEATS_EXCEED_CAPACITY',
-        `Requested seats (${seats}) exceed event capacity (${event.capacity})`
+        `Requested seats (${requestedCount}) exceed event capacity (${event.capacity})`
       );
     }
 
@@ -30,28 +36,111 @@ async function createHold(pool, { eventId, userId, seats, ttlSeconds }) {
     const timeRes = await client.query('SELECT clock_timestamp()::text AS now_ts');
     const nowTs = timeRes.rows[0].now_ts;
 
+    // Lazily mark expired holds on this event so seat uniqueness constraints stay clear without a sweeper
+    await expireStaleHoldsForEvent(client, eventId, nowTs);
+
     const availability = await getEventAvailability(client, eventId, nowTs);
-    if (availability.available < seats) {
+    if (availability.available < requestedCount) {
       throw new AppError(
         409,
         'SOLD_OUT',
-        `Not enough seats available (requested ${seats}, available ${availability.available})`
+        `Not enough seats available (requested ${requestedCount}, available ${availability.available})`
       );
+    }
+
+    let allocatedSeats;
+    if (requestedCodes) {
+      const seatRowsRes = await client.query(
+        `SELECT id, seat_code, is_disabled
+         FROM seats
+         WHERE event_id = $1 AND seat_code = ANY($2::text[])
+         ORDER BY seat_index ASC
+         FOR UPDATE`,
+        [eventId, requestedCodes]
+      );
+
+      if (seatRowsRes.rows.length !== requestedCodes.length) {
+        const found = new Set(seatRowsRes.rows.map((r) => r.seat_code));
+        const missing = requestedCodes.filter((c) => !found.has(c));
+        throw new AppError(400, 'INVALID_SEAT', `Unknown seat ID(s): ${missing.join(', ')}`);
+      }
+
+      const disabled = seatRowsRes.rows.filter((r) => r.is_disabled).map((r) => r.seat_code);
+      if (disabled.length > 0) {
+        throw new AppError(409, 'SEAT_UNAVAILABLE', `Seat(s) disabled: ${disabled.join(', ')}`);
+      }
+
+      const seatUuids = seatRowsRes.rows.map((r) => r.id);
+      const conflictRes = await client.query(
+        `SELECT s.seat_code
+         FROM reservation_seats rs
+         JOIN seats s ON s.id = rs.seat_id
+         WHERE rs.seat_id = ANY($1::uuid[])
+           AND (rs.status = 'confirmed' OR (rs.status = 'held' AND rs.expires_at > $2::timestamptz))`,
+        [seatUuids, nowTs]
+      );
+
+      if (conflictRes.rows.length > 0) {
+        const taken = conflictRes.rows.map((r) => r.seat_code).join(', ');
+        throw new AppError(409, 'SEAT_TAKEN', `Seat(s) already held or booked: ${taken}`);
+      }
+
+      allocatedSeats = seatRowsRes.rows;
+    } else {
+      const freeRes = await client.query(
+        `SELECT s.id, s.seat_code
+         FROM seats s
+         WHERE s.event_id = $1
+           AND s.is_disabled = FALSE
+           AND NOT EXISTS (
+             SELECT 1 FROM reservation_seats rs
+             WHERE rs.seat_id = s.id
+               AND (rs.status = 'confirmed' OR (rs.status = 'held' AND rs.expires_at > $2::timestamptz))
+           )
+         ORDER BY s.seat_index ASC
+         LIMIT $3
+         FOR UPDATE OF s`,
+        [eventId, nowTs, seats]
+      );
+
+      if (freeRes.rows.length < seats) {
+        throw new AppError(
+          409,
+          'SOLD_OUT',
+          `Not enough seats available (requested ${seats}, available ${freeRes.rows.length})`
+        );
+      }
+      allocatedSeats = freeRes.rows;
     }
 
     const insertRes = await client.query(
       `INSERT INTO reservations (event_id, user_id, seats, status, expires_at, created_at)
        VALUES ($1, $2, $3, 'held', $4::timestamptz + make_interval(secs => $5), $4::timestamptz)
        RETURNING id, event_id, user_id, seats, status, expires_at, created_at, $4::timestamptz AS server_time`,
-      [eventId, userId, seats, nowTs, ttlSeconds]
+      [eventId, userId, allocatedSeats.length, nowTs, ttlSeconds]
     );
 
     const row = insertRes.rows[0];
+
+    try {
+      await client.query(
+        `INSERT INTO reservation_seats (reservation_id, event_id, seat_id, status, expires_at)
+         SELECT $1, $2, unnest($3::uuid[]), 'held', $4::timestamptz`,
+        [row.id, eventId, allocatedSeats.map((s) => s.id), row.expires_at]
+      );
+    } catch (err) {
+      if (err && err.code === '23505') {
+        throw new AppError(409, 'SEAT_TAKEN', 'One or more selected seats were just taken');
+      }
+      throw err;
+    }
+
     return {
       id: row.id,
       event_id: row.event_id,
       user_id: row.user_id,
       seats: row.seats,
+      seat_ids: allocatedSeats.map((s) => s.seat_code),
       status: row.status,
       expires_at: row.expires_at,
       created_at: row.created_at,

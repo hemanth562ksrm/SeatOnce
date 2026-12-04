@@ -58,6 +58,16 @@ function createReservationsRouter(pool) {
            e.name AS event_name,
            r.user_id,
            r.seats,
+           COALESCE(
+             ARRAY(
+               SELECT s.seat_code
+               FROM reservation_seats rs
+               JOIN seats s ON s.id = rs.seat_id
+               WHERE rs.reservation_id = r.id
+               ORDER BY s.seat_index ASC
+             ),
+             '{}'
+           ) AS seat_ids,
            CASE
              WHEN r.status = 'held' AND r.expires_at <= t.now_ts THEN 'expired'
              ELSE r.status
