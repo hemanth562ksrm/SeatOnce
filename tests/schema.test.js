@@ -1,0 +1,91 @@
+const { createTestPool, resetDb } = require('./helpers/dbHelper');
+const { migrate } = require('../src/migrate');
+
+describe('Schema and migrations', () => {
+  let pool;
+
+  beforeAll(async () => {
+    pool = createTestPool(10);
+  });
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  beforeEach(async () => {
+    await resetDb(pool);
+  });
+
+  test('migrate is idempotent and records schema_migrations', async () => {
+    await migrate(pool);
+    await migrate(pool);
+
+    const res = await pool.query('SELECT version FROM schema_migrations ORDER BY version');
+    expect(res.rows.map((r) => r.version)).toContain('001_initial_schema.sql');
+  });
+
+  test('required tables and indexes exist', async () => {
+    const tables = await pool.query(`
+      SELECT tablename
+      FROM pg_tables
+      WHERE schemaname = 'public'
+    `);
+    const names = tables.rows.map((r) => r.tablename);
+    expect(names).toEqual(
+      expect.arrayContaining(['users', 'events', 'reservations', 'idempotency_keys', 'schema_migrations'])
+    );
+
+    const indexes = await pool.query(`
+      SELECT indexname
+      FROM pg_indexes
+      WHERE schemaname = 'public' AND tablename = 'reservations'
+    `);
+    const idxNames = indexes.rows.map((r) => r.indexname);
+    expect(idxNames).toEqual(
+      expect.arrayContaining(['idx_reservations_event_status_expires', 'idx_reservations_user_id'])
+    );
+  });
+
+  test('DB constraints enforce lower-case email, positive capacity, positive seats, valid status', async () => {
+    await expect(
+      pool.query(
+        "INSERT INTO users (email, password_hash, name) VALUES ('Upper@Example.com', 'hash', 'Alice')"
+      )
+    ).rejects.toThrow();
+
+    const uRes = await pool.query(
+      "INSERT INTO users (email, password_hash, name) VALUES ('alice@example.com', 'hash', 'Alice') RETURNING id"
+    );
+    const userId = uRes.rows[0].id;
+
+    await expect(
+      pool.query('INSERT INTO events (name, capacity, organiser_id) VALUES ($1, $2, $3)', [
+        'Bad Event',
+        0,
+        userId,
+      ])
+    ).rejects.toThrow();
+
+    const eRes = await pool.query(
+      'INSERT INTO events (name, capacity, organiser_id) VALUES ($1, $2, $3) RETURNING id',
+      ['Good Event', 5, userId]
+    );
+    const eventId = eRes.rows[0].id;
+
+    await expect(
+      pool.query(
+        `INSERT INTO reservations (event_id, user_id, seats, status, expires_at)
+         VALUES ($1, $2, 0, 'held', clock_timestamp() + interval '60 seconds')`,
+        [eventId, userId]
+      )
+    ).rejects.toThrow();
+
+    await expect(
+      pool.query(
+        `INSERT INTO reservations (event_id, user_id, seats, status, expires_at)
+         VALUES ($1, $2, 1, 'unknown', clock_timestamp() + interval '60 seconds')`,
+        [eventId, userId]
+      )
+    ).rejects.toThrow();
+  });
+});

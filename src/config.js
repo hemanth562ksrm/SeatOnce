@@ -1,0 +1,45 @@
+const { z } = require('zod');
+
+const configSchema = z.object({
+  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  JWT_SECRET: z.string().min(1, 'JWT_SECRET is required'),
+  HOLD_TTL_SECONDS: z.coerce.number().positive().default(120),
+  MAX_PER_HOLD: z.coerce.number().int().positive().default(10),
+  BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(10),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  SWEEPER_INTERVAL_MS: z.coerce.number().int().min(1000).default(12000),
+  PG_POOL_MAX: z.coerce.number().int().min(1).default(25),
+});
+
+function loadConfig(env = process.env) {
+  const parsed = configSchema.safeParse({
+    DATABASE_URL: env.DATABASE_URL,
+    JWT_SECRET: env.JWT_SECRET,
+    HOLD_TTL_SECONDS: env.HOLD_TTL_SECONDS || undefined,
+    MAX_PER_HOLD: env.MAX_PER_HOLD || undefined,
+    BCRYPT_ROUNDS: env.BCRYPT_ROUNDS || undefined,
+    PORT: env.PORT || undefined,
+    SWEEPER_INTERVAL_MS: env.SWEEPER_INTERVAL_MS || undefined,
+    PG_POOL_MAX: env.PG_POOL_MAX || undefined,
+  });
+
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((i) => `${i.path.join('.')}: ${i.message}`)
+      .join('; ');
+    throw new Error(`Invalid configuration: ${details}`);
+  }
+
+  return {
+    databaseUrl: parsed.data.DATABASE_URL,
+    jwtSecret: parsed.data.JWT_SECRET,
+    holdTtlSeconds: parsed.data.HOLD_TTL_SECONDS,
+    maxPerHold: parsed.data.MAX_PER_HOLD,
+    bcryptRounds: parsed.data.BCRYPT_ROUNDS,
+    port: parsed.data.PORT,
+    sweeperIntervalMs: parsed.data.SWEEPER_INTERVAL_MS,
+    pgPoolMax: parsed.data.PG_POOL_MAX,
+  };
+}
+
+module.exports = { loadConfig };
