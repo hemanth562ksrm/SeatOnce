@@ -153,6 +153,43 @@ describe('Idempotent hold confirmation', () => {
     expect(conflict.status).toBe(409);
   });
 
+  test('Cancelling a confirmed booking keeps it cancelled on same-key confirm retry and rejects new key with 409', async () => {
+    const user = await signupUser(app, 1);
+    const event = await createEvent(app, user.token, 'Cancel After Confirm', 5);
+    const hold = await request(app)
+      .post(`/events/${event.id}/hold`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .send({ seats: 2 });
+
+    const confirmed = await request(app)
+      .post(`/holds/${hold.body.id}/confirm`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .set('Idempotency-Key', 'orig-key');
+    expect(confirmed.status).toBe(200);
+
+    const cancelled = await request(app)
+      .post(`/reservations/${hold.body.id}/cancel`)
+      .set('Authorization', `Bearer ${user.token}`);
+    expect(cancelled.status).toBe(200);
+    expect(cancelled.body.status).toBe('cancelled');
+
+    const replay = await request(app)
+      .post(`/holds/${hold.body.id}/confirm`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .set('Idempotency-Key', 'orig-key');
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual(confirmed.body);
+
+    const newKey = await request(app)
+      .post(`/holds/${hold.body.id}/confirm`)
+      .set('Authorization', `Bearer ${user.token}`)
+      .set('Idempotency-Key', 'new-key');
+    expect(newKey.status).toBe(409);
+
+    const dbRow = await pool.query('SELECT status FROM reservations WHERE id = $1', [hold.body.id]);
+    expect(dbRow.rows[0].status).toBe('cancelled');
+  });
+
   test("User B cannot confirm User A's hold (404) and A's hold stays intact", async () => {
     const userA = await signupUser(app, 1, 'a_');
     const userB = await signupUser(app, 2, 'b_');

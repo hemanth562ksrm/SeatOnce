@@ -28,6 +28,7 @@
   },
   "jest": {
     "testEnvironment": "node",
+    "maxWorkers": 1,
     "globalSetup": "./tests/helpers/globalSetup.js",
     "globalTeardown": "./tests/helpers/globalTeardown.js",
     "testTimeout": 30000

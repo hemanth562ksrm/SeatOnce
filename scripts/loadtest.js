@@ -67,6 +67,13 @@ async function run() {
   });
 
   console.log(autocannon.printResult(result));
+  console.log(
+    `HTTP summary: 2xx=${result['2xx']}, non2xx=${result.non2xx}, 4xx=${result['4xx']}, 5xx=${result['5xx']}, errors=${result.errors}`
+  );
+
+  if (result.errors > 0 || result['5xx'] > 0) {
+    throw new Error(`Loadtest saw transport errors or 5xx responses (errors=${result.errors}, 5xx=${result['5xx']})`);
+  }
 
   const reconcile = await jsonFetch(`${targetUrl}/events/${eventId}/reconcile`, {
     headers: { Authorization: `Bearer ${token}` },
