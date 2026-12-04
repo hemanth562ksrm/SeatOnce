@@ -8,10 +8,34 @@ const DEMO_ORGANISER_EMAIL = 'organiser@seatonce.demo';
 const DEMO_ORGANISER_NAME = 'SeatOnce Demo Organiser';
 
 const DEMO_EVENTS = [
-  { name: 'Indie Rock Night - Hyderabad', capacity: 10 },
-  { name: 'Full-Stack Workshop', capacity: 5 },
-  { name: 'Tirupati to Bengaluru Night Bus', capacity: 40 },
-  { name: 'Last Seat Challenge', capacity: 1 },
+  {
+    name: 'Indie Rock Night - Hyderabad',
+    capacity: 10,
+    event_date: '2026-12-18T19:30:00+05:30',
+    location: 'Shilpakala Vedika, Hyderabad',
+    image_url: 'https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?auto=format&fit=crop&w=900&q=80',
+  },
+  {
+    name: 'Full-Stack Workshop',
+    capacity: 5,
+    event_date: '2026-12-20T10:00:00+05:30',
+    location: 'T-Hub Phase 2, HITEC City',
+    image_url: 'https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=900&q=80',
+  },
+  {
+    name: 'Tirupati to Bengaluru Night Bus',
+    capacity: 40,
+    event_date: '2026-12-22T22:15:00+05:30',
+    location: 'Tirupati Central Bus Stand',
+    image_url: 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?auto=format&fit=crop&w=900&q=80',
+  },
+  {
+    name: 'Last Seat Challenge',
+    capacity: 1,
+    event_date: '2026-12-24T18:00:00+05:30',
+    location: 'SeatOnce Live Stage',
+    image_url: 'https://images.unsplash.com/photo-1492684223066-81342ee5ff30?auto=format&fit=crop&w=900&q=80',
+  },
 ];
 
 async function seed(pool) {
@@ -30,22 +54,34 @@ async function seed(pool) {
   );
   const organiserId = userRes.rows[0].id;
 
-  const existingRes = await pool.query('SELECT name FROM events');
-  const existingNames = new Set(existingRes.rows.map((r) => r.name));
+  const existingRes = await pool.query('SELECT id, name, image_url, event_date, location FROM events');
+  const existingByName = new Map(existingRes.rows.map((r) => [r.name, r]));
 
   let created = 0;
   let skipped = 0;
 
   for (const ev of DEMO_EVENTS) {
-    if (existingNames.has(ev.name)) {
+    const existing = existingByName.get(ev.name);
+    if (existing) {
+      if (!existing.image_url || !existing.event_date || !existing.location) {
+        await pool.query(
+          `UPDATE events
+           SET image_url = COALESCE(image_url, $2),
+               event_date = COALESCE(event_date, $3),
+               location = COALESCE(location, $4)
+           WHERE id = $1`,
+          [existing.id, ev.image_url, ev.event_date, ev.location]
+        );
+      }
       console.log(`[SKIP] "${ev.name}" already exists`);
       skipped++;
       continue;
     }
 
     await pool.query(
-      'INSERT INTO events (name, capacity, organiser_id) VALUES ($1, $2, $3)',
-      [ev.name, ev.capacity, organiserId]
+      `INSERT INTO events (name, capacity, organiser_id, image_url, event_date, location)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [ev.name, ev.capacity, organiserId, ev.image_url, ev.event_date, ev.location]
     );
     console.log(`[SEED] Created "${ev.name}" (capacity=${ev.capacity})`);
     created++;
