@@ -101,10 +101,11 @@ cp .env.example .env
 # Edit backend/.env with your DATABASE_URL and JWT_SECRET
 npm install
 npm run migrate   # optional; migrations also run automatically on startup
+npm run seed      # optional; idempotently seeds demo events (never runs on startup)
 npm start
 ```
 
-Open `http://localhost:3000` for the minimal frontend UI.
+Open `http://localhost:3000` for the multi-page frontend UI.
 
 ---
 
@@ -135,6 +136,40 @@ npm run loadtest https://your-service.onrender.com
 ```
 
 Optional env overrides: `LOADTEST_CONNECTIONS` (default `25`), `LOADTEST_DURATION` (default `10`), `LOADTEST_CAPACITY` (default `200`).
+
+---
+
+## How to Test the Guarantees
+
+Run the live concurrency and correctness proof script (`backend/scripts/verify.js`) against localhost (or pass a deployed `BASE_URL` argument):
+
+```bash
+cd backend
+npm run verify
+# or against a deployed URL:
+npm run verify https://your-service.onrender.com
+```
+
+Sample output observed against `http://127.0.0.1:3000`:
+
+```text
+> seatonce@1.0.0 verify
+> node scripts/verify.js
+
+Verifying SeatOnce guarantees against http://127.0.0.1:3000
+
+[PASS] 1. Oversell (cap=1, 100 concurrent users) — 1 created (201), 99 rejected (409)
+[PASS] 2. Oversell (cap=10, 60 mixed 1-3 seat holds) — 10/10 seats held across 6 holds
+[PASS] 3. Idempotency (20 parallel confirms, 422 reuse, 400 missing) — All 20 responses identical, reuse=422, missing=400
+[PASS] 4. Authorisation (cross-user confirm/cancel/list) — Cross-user actions returned 404, A intact, B isolated
+[PASS] 5. Expiry (no sweeper, short TTL) — Expired after 0.5s: second user re-held seats, expired confirm=410
+[PASS] 6. Double cancel frees seats only once — Available=3 (capacity 5 - active_holds 2)
+[PASS] 7. Reconciliation across all created events — 6 events checked; /events/:id matches /reconcile and balanced=true
+
+Summary: PASS, PASS, PASS, PASS, PASS, PASS, PASS
+```
+
+You can also run the database invariant query directly against PostgreSQL (`psql "$DATABASE_URL" -f backend/scripts/invariant.sql`), which returns **0 rows** when every event satisfies `confirmed + active_held <= capacity`.
 
 ---
 
