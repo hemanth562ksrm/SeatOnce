@@ -564,7 +564,26 @@ main.container {
   padding: 24px;
   box-shadow: var(--shadow-sm);
   color: var(--text);
+  cursor: pointer;
   transition: box-shadow 0.2s ease, transform 0.15s ease, border-color 0.2s ease;
+}
+
+.card-hold-strip {
+  padding: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--primary);
+  background: var(--primary-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card-hold-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .event-card:hover {
