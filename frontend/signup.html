@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign up — SeatOnce</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <section class="card auth-wrap">
+      <h1 class="page-title">Create account</h1>
+      <p class="page-subtitle">Start holding and confirming seats in seconds.</p>
+
+      <div id="signup-alert" class="form-alert hidden" role="alert" style="margin-top: 16px;"></div>
+
+      <form id="signup-form" class="form-grid" style="margin-top: 24px;" novalidate>
+        <div class="field">
+          <label for="signup-name">Full name</label>
+          <input id="signup-name" class="input" type="text" required maxlength="200" autocomplete="name" placeholder="Alex Rivera" />
+          <div id="signup-name-error" class="field-error hidden"></div>
+        </div>
+
+        <div class="field">
+          <label for="signup-email">Email</label>
+          <input id="signup-email" class="input" type="email" required autocomplete="email" placeholder="you@example.com" />
+          <div id="signup-email-error" class="field-error hidden"></div>
+        </div>
+
+        <div class="field">
+          <label for="signup-password">Password</label>
+          <input id="signup-password" class="input" type="password" required minlength="8" autocomplete="new-password" />
+          <span class="field-hint">Use at least 8 characters.</span>
+          <div id="signup-password-error" class="field-error hidden"></div>
+        </div>
+
+        <button id="signup-submit" type="submit" class="btn btn-primary">Sign up</button>
+      </form>
+
+      <p class="small muted" style="margin-top: 16px;">
+        Already have an account? <a href="/login.html">Log in</a>
+      </p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">SeatOnce</div>
+  </footer>
+
+  <script type="module" src="/js/signup.js"></script>
+</body>
+</html>
