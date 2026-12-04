@@ -3,125 +3,56 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SeatOnce — Event Seat Booking</title>
-  <link rel="stylesheet" href="/styles.css" />
+  <title>SeatOnce — Exact-Capacity Event Booking</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="container topbar-inner">
-      <div class="brand">
-        <span class="brand-name">SeatOnce</span>
-        <span class="brand-tag">Concurrency-Safe Booking</span>
-      </div>
-      <nav id="user-bar" class="user-bar hidden" aria-label="Account navigation">
-        <span id="user-email" class="user-email"></span>
-        <div class="nav-buttons">
-          <button id="nav-events" type="button" class="btn btn-secondary active">Events</button>
-          <button id="nav-bookings" type="button" class="btn btn-secondary">My Bookings</button>
-          <button id="logout-btn" type="button" class="btn btn-outline">Logout</button>
-        </div>
-      </nav>
-    </div>
-  </header>
+  <header id="navbar"></header>
 
   <main class="container">
-    <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
-
-    <!-- Auth Section -->
-    <section id="auth-section" class="grid-2">
-      <div class="card">
-        <h2>Log In</h2>
-        <form id="login-form" class="stack">
-          <label for="login-email">
-            Email
-            <input type="email" id="login-email" required autocomplete="email" placeholder="you@example.com" />
-          </label>
-          <label for="login-password">
-            Password
-            <input type="password" id="login-password" required autocomplete="current-password" />
-          </label>
-          <button id="login-submit" type="submit" class="btn btn-primary">Log In</button>
-        </form>
-      </div>
-
-      <div class="card">
-        <h2>Sign Up</h2>
-        <form id="signup-form" class="stack">
-          <label for="signup-name">
-            Name
-            <input type="text" id="signup-name" required maxlength="200" placeholder="Your name" />
-          </label>
-          <label for="signup-email">
-            Email
-            <input type="email" id="signup-email" required autocomplete="email" placeholder="you@example.com" />
-          </label>
-          <label for="signup-password">
-            Password (min 8 characters)
-            <input type="password" id="signup-password" required minlength="8" autocomplete="new-password" />
-          </label>
-          <button id="signup-submit" type="submit" class="btn btn-primary">Create Account</button>
-        </form>
+    <section class="hero">
+      <h1 class="hero-title">Book limited-capacity seats with zero oversell.</h1>
+      <p class="hero-sub">
+        SeatOnce reserves the exact seats that exist for concerts, buses, and workshops. Every seat hold is backed by atomic database locks and automatic expiry, so confirmed bookings always reconcile to the seat.
+      </p>
+      <div class="hero-actions">
+        <a href="/signup.html" class="btn btn-hero-light">Sign up</a>
+        <a href="/login.html" class="btn btn-hero-outline">Log in</a>
       </div>
     </section>
 
-    <!-- Events Section -->
-    <section id="events-section" class="hidden stack-lg">
-      <div class="card">
-        <h2>Create Event</h2>
-        <form id="create-event-form" class="row-form">
-          <label for="event-name">
-            Event Name
-            <input type="text" id="event-name" required maxlength="200" placeholder="Concert / Bus / Workshop" />
-          </label>
-          <label for="event-capacity">
-            Capacity (1–100000)
-            <input type="number" id="event-capacity" required min="1" max="100000" value="10" />
-          </label>
-          <button id="create-event-submit" type="submit" class="btn btn-primary">Create Event</button>
-        </form>
-      </div>
-
-      <!-- Active Hold Card -->
-      <div id="active-hold-card" class="card highlight-card hidden" aria-live="polite">
-        <div class="card-header">
-          <h2>Active Hold</h2>
-          <span id="active-hold-ttl" class="ttl-badge"></span>
-        </div>
-        <p id="active-hold-info" class="hold-summary"></p>
-        <p id="active-hold-key" class="mono small muted"></p>
-        <div class="actions">
-          <button id="active-hold-confirm-btn" type="button" class="btn btn-primary">Confirm Booking</button>
-          <button id="active-hold-cancel-btn" type="button" class="btn btn-danger">Cancel Hold</button>
-        </div>
-      </div>
-
-      <!-- Confirmed Booking Reference Card -->
-      <div id="booking-receipt-card" class="card receipt-card hidden" aria-live="polite">
-        <div class="card-header">
-          <h2>Booking Confirmed</h2>
-          <button id="dismiss-receipt-btn" type="button" class="btn btn-outline btn-sm">Dismiss</button>
-        </div>
-        <p id="booking-receipt-ref" class="mono receipt-ref"></p>
-        <p id="booking-receipt-meta" class="small muted"></p>
-      </div>
-
-      <div class="section-header">
-        <h2>Events <span class="muted small">(auto-refreshes every 4s)</span></h2>
-        <button id="refresh-events-btn" type="button" class="btn btn-outline">Refresh Now</button>
-      </div>
-      <div id="events-list" class="stack"></div>
-    </section>
-
-    <!-- My Bookings Section -->
-    <section id="bookings-section" class="hidden stack-lg">
-      <div class="section-header">
-        <h2>My Holds &amp; Bookings</h2>
-        <button id="refresh-bookings-btn" type="button" class="btn btn-outline">Refresh</button>
-      </div>
-      <div id="bookings-list" class="stack"></div>
+    <section class="steps-grid" aria-label="How SeatOnce works">
+      <article class="card">
+        <span class="step-num">1</span>
+        <h2 class="card-title">Hold your seats</h2>
+        <p class="muted small">
+          Pick 1 to 10 available seats. SeatOnce locks the event row and reserves your seats immediately under high concurrency.
+        </p>
+      </article>
+      <article class="card">
+        <span class="step-num">2</span>
+        <h2 class="card-title">Confirm within 2 minutes</h2>
+        <p class="muted small">
+          Your live server-synced countdown shows exactly how long your hold remains active before seats return to the pool.
+        </p>
+      </article>
+      <article class="card">
+        <span class="step-num">3</span>
+        <h2 class="card-title">Seats are yours, never oversold</h2>
+        <p class="muted small">
+          Idempotent confirmation guarantees retries never double-book, and live reconciliation proves every seat is accounted for.
+        </p>
+      </article>
     </section>
   </main>
 
-  <script src="/app.js"></script>
+  <footer class="site-footer">
+    <div class="container">SeatOnce — Concurrency-safe event booking</div>
+  </footer>
+
+  <script type="module" src="/js/index.js"></script>
 </body>
 </html>
