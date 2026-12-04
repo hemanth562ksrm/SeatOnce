@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Event Details — SeatOnce</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div style="margin-bottom: 16px;">
+      <a href="/events.html" class="btn btn-ghost btn-sm">&larr; Back to Events</a>
+    </div>
+
+    <section id="event-missing" class="card error-page hidden">
+      <h1 class="page-title">Event not found</h1>
+      <p class="page-subtitle">The requested event does not exist or the link is missing an event ID.</p>
+      <div style="margin-top: 24px;">
+        <a href="/events.html" class="btn btn-primary">Browse Events</a>
+      </div>
+    </section>
+
+    <section id="event-skeleton" class="detail-layout">
+      <div class="skeleton-card">
+        <div class="skeleton-line md"></div>
+        <div class="skeleton-line lg"></div>
+        <div class="skeleton-line"></div>
+      </div>
+      <div class="skeleton-card">
+        <div class="skeleton-line md"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line sm"></div>
+      </div>
+    </section>
+
+    <section id="event-content" class="detail-layout hidden">
+      <!-- Availability Card -->
+      <article class="card stack-md">
+        <div class="event-card-top">
+          <h1 id="ev-name" class="page-title"></h1>
+          <span id="ev-status-badge" class="badge badge-success"></span>
+        </div>
+
+        <div class="availability-hero">
+          <span id="ev-available" class="availability-number">0</span>
+          <span id="ev-capacity-sub" class="availability-sub"></span>
+        </div>
+
+        <div class="avail-bar" aria-hidden="true">
+          <div id="ev-seg-confirmed" class="avail-seg-confirmed" style="width: 0%"></div>
+          <div id="ev-seg-held" class="avail-seg-held" style="width: 0%"></div>
+        </div>
+
+        <div class="avail-legend">
+          <span class="legend-item">
+            <span class="legend-dot dot-confirmed"></span>
+            <span id="ev-confirmed-text">0 confirmed</span>
+          </span>
+          <span class="legend-item">
+            <span class="legend-dot dot-held"></span>
+            <span id="ev-held-text">0 held</span>
+          </span>
+          <span class="legend-item">
+            <span class="legend-dot dot-free"></span>
+            <span id="ev-free-text">0 free</span>
+          </span>
+        </div>
+
+        <div class="card-header" style="padding-top: 12px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+          <span id="reconcile-badge" class="badge badge-muted">Checking books...</span>
+          <span class="small muted">Auto-refreshes every 4s</span>
+        </div>
+      </article>
+
+      <!-- Hold & Confirm Column -->
+      <div class="stack-lg">
+        <!-- Hold Form -->
+        <article id="hold-form-card" class="card stack-md">
+          <h2 class="card-title">Reserve seats</h2>
+          <p id="sold-out-banner" class="form-alert hidden" role="status">
+            Sold out — no seats are currently available for this event.
+          </p>
+
+          <form id="hold-form" class="stack-md">
+            <div class="field">
+              <label for="seat-count">Seats to hold</label>
+              <div class="stepper">
+                <button id="seat-minus" type="button" class="stepper-btn" aria-label="Decrease seat count">−</button>
+                <input
+                  id="seat-count"
+                  class="stepper-input"
+                  type="number"
+                  min="1"
+                  max="10"
+                  value="1"
+                  required
+                />
+                <button id="seat-plus" type="button" class="stepper-btn" aria-label="Increase seat count">+</button>
+              </div>
+              <span id="seat-helper" class="field-hint">Select 1 to 10 seats.</span>
+            </div>
+
+            <button id="hold-submit" type="submit" class="btn btn-primary">Hold seats</button>
+          </form>
+        </article>
+
+        <!-- Active Hold Panel -->
+        <article id="active-hold-card" class="card hold-panel-active stack-md hidden">
+          <div class="event-card-top">
+            <h2 class="card-title">Active hold</h2>
+            <span id="hold-countdown" class="countdown-pill" aria-live="off">02:00</span>
+            <span id="hold-countdown-sr" class="sr-only" aria-live="polite"></span>
+          </div>
+
+          <p id="hold-summary" class="small" style="margin: 0; font-weight: 600;"></p>
+          <p id="hold-idem-info" class="small muted mono" style="margin: 0;"></p>
+
+          <div class="booking-actions">
+            <button id="confirm-hold-btn" type="button" class="btn btn-primary">Confirm booking</button>
+            <button id="cancel-hold-btn" type="button" class="btn btn-secondary">Cancel hold</button>
+          </div>
+        </article>
+
+        <!-- Confirmed Booking Receipt -->
+        <article id="booking-receipt" class="receipt-box stack-sm hidden" aria-live="polite">
+          <strong>Booking confirmed</strong>
+          <div class="ref-row">
+            <span id="receipt-ref" class="mono small"></span>
+            <button id="copy-ref-btn" type="button" class="btn btn-secondary btn-sm">Copy reference</button>
+          </div>
+          <a href="/my-bookings.html" class="small" style="font-weight: 600;">View in My bookings &rarr;</a>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">SeatOnce</div>
+  </footer>
+
+  <script type="module" src="/js/event.js"></script>
+</body>
+</html>
