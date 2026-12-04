@@ -14,16 +14,70 @@ describe('Static frontend delivery', () => {
     await pool.end();
   });
 
-  test('Express serves index.html, app.js, and styles.css without JWT', async () => {
-    const html = await request(app).get('/');
-    expect(html.status).toBe(200);
-    expect(html.text).toContain('SeatOnce');
+  test('Express serves all multi-page HTML files and .html extensionless routes without JWT', async () => {
+    const pages = [
+      ['/', 'Book limited-capacity seats'],
+      ['/index.html', 'Book limited-capacity seats'],
+      ['/login', 'Log in'],
+      ['/login.html', 'Log in'],
+      ['/signup', 'Create account'],
+      ['/signup.html', 'Create account'],
+      ['/events.html', 'Events'],
+      ['/event?id=123', 'Reserve seats'],
+      ['/event.html', 'Reserve seats'],
+      ['/create-event', 'Create event'],
+      ['/create-event.html', 'Create event'],
+      ['/my-bookings', 'My bookings'],
+      ['/my-bookings.html', 'My bookings'],
+    ];
 
-    const js = await request(app).get('/app.js');
-    expect(js.status).toBe(200);
-    expect(js.text).toContain('Idempotency-Key');
+    for (const [route, expectedText] of pages) {
+      const res = await request(app).get(route);
+      expect(res.status).toBe(200);
+      expect(res.text).toContain(expectedText);
+    }
 
-    const css = await request(app).get('/styles.css');
+    // Browser navigation to /events with Accept: text/html serves events.html
+    const browserEvents = await request(app).get('/events').set('Accept', 'text/html');
+    expect(browserEvents.status).toBe(200);
+    expect(browserEvents.text).toContain('Events');
+
+    // API call to /events without text/html still enforces JWT (401)
+    const apiEvents = await request(app).get('/events');
+    expect(apiEvents.status).toBe(401);
+  });
+
+  test('Express serves CSS and JS ES modules without JWT', async () => {
+    const css = await request(app).get('/css/styles.css');
     expect(css.status).toBe(200);
+    expect(css.text).toContain('--primary');
+
+    for (const script of [
+      '/js/api.js',
+      '/js/auth.js',
+      '/js/ui.js',
+      '/js/countdown.js',
+      '/js/index.js',
+      '/js/login.js',
+      '/js/signup.js',
+      '/js/events.js',
+      '/js/event.js',
+      '/js/create-event.js',
+      '/js/my-bookings.js',
+    ]) {
+      const res = await request(app).get(script);
+      expect(res.status).toBe(200);
+    }
+  });
+
+  test('Unknown non-API GET returns frontend/404.html with status 404', async () => {
+    const res = await request(app).get('/does-not-exist');
+    expect(res.status).toBe(404);
+    expect(res.text).toContain('Page not found');
+    expect(res.text).toContain('/events.html');
+
+    const postRes = await request(app).post('/does-not-exist');
+    expect(postRes.status).toBe(404);
+    expect(postRes.body.code).toBe('NOT_FOUND');
   });
 });

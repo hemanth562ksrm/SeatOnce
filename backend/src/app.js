@@ -7,25 +7,55 @@ const { createReservationsRouter } = require('./routes/reservations');
 const { requireAuth } = require('./middleware/auth');
 const { errorHandler } = require('./middleware/errorHandler');
 
+const API_PREFIXES = ['/health', '/auth', '/events', '/holds', '/reservations', '/me'];
+
+function isApiPath(reqPath) {
+  return API_PREFIXES.some(
+    (prefix) => reqPath === prefix || reqPath.startsWith(`${prefix}/`)
+  );
+}
+
 function createApp({ pool, config }) {
   const app = express();
+  const frontendDir = path.join(__dirname, '..', '..', 'frontend');
 
   app.use(express.json({ limit: '100kb' }));
 
-  // Serve minimal vanilla HTML/JS frontend assets from ../frontend
-  app.use(express.static(path.join(__dirname, '..', '..', 'frontend')));
-
-  // Unauthenticated routes: health, signup, login
+  // Unauthenticated API routes: health, signup, login (API takes precedence)
   app.use(createHealthRouter(pool));
   app.use(createAuthRouter(pool, config));
 
-  // Protect all remaining API routes with JWT authentication
-  app.use(requireAuth(config.jwtSecret));
-  app.use(createEventsRouter(pool, config));
-  app.use(createReservationsRouter(pool));
+  // Protected API routes (events, holds, reservations, me)
+  const protectedApi = express.Router();
+  protectedApi.use((req, res, next) => {
+    if (!isApiPath(req.path)) {
+      return next('router');
+    }
+    // Allow direct browser navigation to /events to fall through to frontend/events.html
+    if (
+      req.method === 'GET' &&
+      req.path === '/events' &&
+      !req.headers.authorization &&
+      (req.get('accept') || '').includes('text/html')
+    ) {
+      return next('router');
+    }
+    return next();
+  });
+  protectedApi.use(requireAuth(config.jwtSecret));
+  protectedApi.use(createEventsRouter(pool, config));
+  protectedApi.use(createReservationsRouter(pool));
+  app.use(protectedApi);
 
+  // Serve multi-page frontend assets from ../frontend with .html extension resolution
+  app.use(express.static(frontendDir, { extensions: ['html'] }));
+
+  // Unknown non-API GET requests return frontend/404.html with status 404
   app.use((req, res) => {
-    res.status(404).json({ error: 'Route not found', code: 'NOT_FOUND' });
+    if (req.method === 'GET' && !isApiPath(req.path)) {
+      return res.status(404).sendFile(path.join(frontendDir, '404.html'));
+    }
+    return res.status(404).json({ error: 'Route not found', code: 'NOT_FOUND' });
   });
 
   app.use(errorHandler);
