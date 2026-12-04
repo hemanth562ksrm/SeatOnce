@@ -121,7 +121,9 @@ function renderList() {
       ]),
       el('div', {
         className: 'small',
-        text: `${r.seats} seat${r.seats === 1 ? '' : 's'}`,
+        text: `${r.seats} seat${r.seats === 1 ? '' : 's'}${
+          Array.isArray(r.seat_ids) && r.seat_ids.length > 0 ? ` (${r.seat_ids.join(', ')})` : ''
+        }`,
       }),
       el('div', { className: 'ref-row' }, [
         el('span', { className: 'mono small muted', text: r.id }),

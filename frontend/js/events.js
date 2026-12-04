@@ -160,7 +160,11 @@ function updateCardHoldStrip(card, ev, activeHold) {
     el('div', { className: 'card-hold-top' }, [
       el('strong', {
         className: 'small',
-        text: `You are holding ${activeHold.seats} seat${activeHold.seats === 1 ? '' : 's'}`,
+        text: `You are holding ${activeHold.seats} seat${activeHold.seats === 1 ? '' : 's'}${
+          Array.isArray(activeHold.seat_ids) && activeHold.seat_ids.length > 0
+            ? ` (${activeHold.seat_ids.join(', ')})`
+            : ''
+        }`,
       }),
       pill,
       srSpan,

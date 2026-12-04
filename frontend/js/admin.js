@@ -126,7 +126,9 @@ async function loadEventReservations(eventId) {
             ]),
             el('div', {
               className: 'small',
-              text: `${r.seats} seat${r.seats === 1 ? '' : 's'}${ttlText ? ` • ${ttlText}` : ''}`,
+              text: `${r.seats} seat${r.seats === 1 ? '' : 's'}${
+                Array.isArray(r.seat_ids) && r.seat_ids.length > 0 ? ` (${r.seat_ids.join(', ')})` : ''
+              }${ttlText ? ` • ${ttlText}` : ''}`,
             }),
             el('div', { className: 'mono small muted', text: `Ref: ${r.id}` }),
           ]),

@@ -30,8 +30,15 @@ export function mapErrorMessage(status, data, path) {
     return 'Not found';
   }
   if (status === 409) {
-    if (data && data.code === 'EMAIL_EXISTS') {
-      return data.error || 'An account with this email already exists';
+    if (
+      data &&
+      (data.code === 'EMAIL_EXISTS' ||
+        data.code === 'SEAT_TAKEN' ||
+        data.code === 'SEAT_UNAVAILABLE' ||
+        data.code === 'CAPACITY_BELOW_IN_USE' ||
+        data.code === 'EVENT_HAS_RESERVATIONS')
+    ) {
+      return data.error;
     }
     return 'Not enough seats left';
   }
