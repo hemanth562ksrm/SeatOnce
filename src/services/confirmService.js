@@ -147,6 +147,11 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
         }
         return winner.response_json;
       }
+      throw new AppError(
+        409,
+        'IDEMPOTENCY_CONFLICT',
+        'Concurrent idempotency conflict; please retry'
+      );
     }
     throw err;
   }

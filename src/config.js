@@ -1,8 +1,8 @@
 const { z } = require('zod');
 
 const configSchema = z.object({
-  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
-  JWT_SECRET: z.string().min(1, 'JWT_SECRET is required'),
+  DATABASE_URL: z.string().trim().min(1, 'DATABASE_URL is required'),
+  JWT_SECRET: z.string().trim().min(1, 'JWT_SECRET is required'),
   HOLD_TTL_SECONDS: z.coerce.number().positive().default(120),
   MAX_PER_HOLD: z.coerce.number().int().positive().default(10),
   BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(10),

@@ -20,6 +20,9 @@ async function start() {
 
   const shutdown = async () => {
     sweeper.stop();
+    if (typeof server.closeIdleConnections === 'function') {
+      server.closeIdleConnections();
+    }
     server.close(async () => {
       await pool.end();
       process.exit(0);

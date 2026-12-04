@@ -1,5 +1,8 @@
 const jwt = require('jsonwebtoken');
+const { z } = require('zod');
 const { AppError } = require('./errorHandler');
+
+const subUuidSchema = z.string().uuid();
 
 function requireAuth(jwtSecret) {
   return (req, res, next) => {
@@ -15,8 +18,8 @@ function requireAuth(jwtSecret) {
 
     const token = match[1].trim();
     try {
-      const payload = jwt.verify(token, jwtSecret);
-      if (!payload || typeof payload.sub !== 'string') {
+      const payload = jwt.verify(token, jwtSecret, { algorithms: ['HS256'] });
+      if (!payload || !subUuidSchema.safeParse(payload.sub).success) {
         return next(new AppError(401, 'UNAUTHORIZED', 'Invalid token payload'));
       }
       req.user = {
