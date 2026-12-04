@@ -26,6 +26,7 @@ describe('Schema and migrations', () => {
         '001_initial_schema.sql',
         '002_add_user_roles.sql',
         '003_add_event_metadata.sql',
+        '004_add_theatre_seats.sql',
       ])
     );
   });
