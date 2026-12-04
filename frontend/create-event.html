@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Create event — SeatOnce</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <div style="margin-bottom: 16px;">
+      <a href="/events.html" class="btn btn-ghost btn-sm">&larr; Back to Events</a>
+    </div>
+
+    <section class="card auth-wrap" style="max-width: 540px;">
+      <h1 class="page-title">Create event</h1>
+      <p class="page-subtitle">Publish a limited-capacity concert, bus, or workshop.</p>
+
+      <div id="create-alert" class="form-alert hidden" role="alert" style="margin-top: 16px;"></div>
+
+      <form id="create-event-form" class="form-grid" style="margin-top: 24px;" novalidate>
+        <div class="field">
+          <label for="event-name">Event name</label>
+          <input id="event-name" class="input" type="text" required maxlength="200" placeholder="Midnight Express Bus / Jazz Workshop" />
+          <div id="event-name-error" class="field-error hidden"></div>
+        </div>
+
+        <div class="field">
+          <label for="event-capacity">Total seat capacity</label>
+          <input id="event-capacity" class="input" type="number" required min="1" max="100000" step="1" value="25" />
+          <span class="field-hint">Whole number between 1 and 100,000.</span>
+          <div id="event-capacity-error" class="field-error hidden"></div>
+        </div>
+
+        <button id="create-event-submit" type="submit" class="btn btn-primary">Create event</button>
+      </form>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">SeatOnce</div>
+  </footer>
+
+  <script type="module" src="/js/create-event.js"></script>
+</body>
+</html>
