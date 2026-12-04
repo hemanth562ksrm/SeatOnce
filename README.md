@@ -1,6 +1,6 @@
 # SeatOnce
 
-**SeatOnce** (implementing the **SeatWise** limited-capacity booking backend specification) is a concurrency-safe event seat reservation system built with Node.js 20, Express, and PostgreSQL (`pg` with plain SQL — no ORM).
+**SeatOnce** is a concurrency-safe limited-capacity event seat reservation system built with Node.js 20, Express, and PostgreSQL (`pg` with plain SQL — no ORM).
 
 Its design priority is strict correctness under concurrent load: **zero oversell, deterministic hold expiry, idempotent booking confirmation, owner-only access, and exact reconciliation by construction.**
 

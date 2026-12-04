@@ -1,4 +1,4 @@
--- Initial schema for SeatOnce (SeatWise booking backend)
+-- Initial schema for SeatOnce booking backend
 
 CREATE TABLE IF NOT EXISTS users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
