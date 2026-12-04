@@ -197,15 +197,22 @@ describe('Role-based access control (ADMIN vs USER) and organizer ownership', ()
       .send({ capacity: 3 });
     expect(tooSmall.status).toBe(409);
 
-    // Can reduce to 6 (>= 4) and rename
+    // Can reduce to 6 (>= 4) and rename + update image_url / location
     const okEdit = await request(app)
       .patch(`/events/${event.id}`)
       .set('Authorization', `Bearer ${admin.token}`)
-      .send({ name: 'Renamed Bus', capacity: 6 });
+      .send({
+        name: 'Renamed Bus',
+        capacity: 6,
+        image_url: 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?w=800',
+        location: 'Bengaluru Terminal',
+      });
     expect(okEdit.status).toBe(200);
     expect(okEdit.body).toMatchObject({
       name: 'Renamed Bus',
       capacity: 6,
+      image_url: 'https://images.unsplash.com/photo-1544620347-c4fd4a3d5957?w=800',
+      location: 'Bengaluru Terminal',
       confirmed: 4,
       available: 2,
       balanced: true,

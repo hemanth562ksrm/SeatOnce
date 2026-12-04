@@ -22,7 +22,11 @@ describe('Schema and migrations', () => {
 
     const res = await pool.query('SELECT version FROM schema_migrations ORDER BY version');
     expect(res.rows.map((r) => r.version)).toEqual(
-      expect.arrayContaining(['001_initial_schema.sql', '002_add_user_roles.sql'])
+      expect.arrayContaining([
+        '001_initial_schema.sql',
+        '002_add_user_roles.sql',
+        '003_add_event_metadata.sql',
+      ])
     );
   });
 

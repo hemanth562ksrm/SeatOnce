@@ -45,6 +45,29 @@ describe('Events and concurrent seat holds', () => {
       expect(res.status).toBe(400);
     }
 
+    for (const badUrl of ['not-a-url', 'javascript:alert(1)', 'data:text/html,hi', 'ftp://example.com/a.jpg']) {
+      const res = await request(app)
+        .post('/events')
+        .set('Authorization', `Bearer ${admin.token}`)
+        .send({ name: 'Bad Image Event', capacity: 10, image_url: badUrl });
+      expect(res.status).toBe(400);
+    }
+
+    const okMetadata = await request(app)
+      .post('/events')
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({
+        name: 'Metadata Concert',
+        capacity: 12,
+        image_url: 'https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?w=800',
+        event_date: '2026-12-20T19:00:00Z',
+        location: 'Hyderabad Arena',
+      });
+    expect(okMetadata.status).toBe(201);
+    expect(okMetadata.body.image_url).toBe('https://images.unsplash.com/photo-1501281668745-f7f57925c3b4?w=800');
+    expect(okMetadata.body.location).toBe('Hyderabad Arena');
+    expect(okMetadata.body.event_date).toBeTruthy();
+
     const event = await createEvent(app, admin.token, 'Small Workshop', 3);
 
     for (const badSeats of [0, -1, 1.5, 'abc', '2', null, 11, 999999999]) {

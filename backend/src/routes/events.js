@@ -17,19 +17,86 @@ const eventNameSchema = z
   .min(3, 'Event name must be at least 3 characters')
   .max(100, 'Event name must be at most 100 characters');
 
+const optionalImageUrlSchema = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    const trimmed = val.trim();
+    return trimmed === '' ? null : trimmed;
+  })
+  .refine(
+    (val) => {
+      if (val === undefined || val === null) return true;
+      if (val.length > 500) return false;
+      try {
+        const parsed = new URL(val);
+        return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'Image URL must be a valid http:// or https:// URL (max 500 characters)' }
+  );
+
+const optionalLocationSchema = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    const trimmed = val.trim();
+    return trimmed === '' ? null : trimmed;
+  })
+  .refine((val) => val === undefined || val === null || (val.length >= 2 && val.length <= 120), {
+    message: 'Location must be between 2 and 120 characters',
+  });
+
+const optionalEventDateSchema = z
+  .union([z.string(), z.null()])
+  .optional()
+  .transform((val) => {
+    if (val === undefined) return undefined;
+    if (val === null) return null;
+    const trimmed = val.trim();
+    return trimmed === '' ? null : trimmed;
+  })
+  .refine((val) => val === undefined || val === null || !Number.isNaN(Date.parse(val)), {
+    message: 'Event date must be a valid date/time',
+  })
+  .transform((val) => {
+    if (val === undefined || val === null) return val;
+    return new Date(val).toISOString();
+  });
+
 const createEventSchema = z.object({
   name: eventNameSchema,
   capacity: z.number().int().min(1).max(100000),
+  image_url: optionalImageUrlSchema,
+  event_date: optionalEventDateSchema,
+  location: optionalLocationSchema,
 });
 
 const updateEventSchema = z
   .object({
     name: eventNameSchema.optional(),
     capacity: z.number().int().min(1).max(100000).optional(),
+    image_url: optionalImageUrlSchema,
+    event_date: optionalEventDateSchema,
+    location: optionalLocationSchema,
   })
-  .refine((data) => data.name !== undefined || data.capacity !== undefined, {
-    message: 'Provide at least name or capacity to update',
-  });
+  .refine(
+    (data) =>
+      data.name !== undefined ||
+      data.capacity !== undefined ||
+      data.image_url !== undefined ||
+      data.event_date !== undefined ||
+      data.location !== undefined,
+    {
+      message: 'Provide at least one field to update',
+    }
+  );
 
 function createEventsRouter(pool, config) {
   const router = express.Router();
@@ -41,12 +108,12 @@ function createEventsRouter(pool, config) {
   // ADMIN only: create event (organiser_id comes strictly from JWT req.user.id)
   router.post('/events', requireRole('ADMIN'), async (req, res, next) => {
     try {
-      const { name, capacity } = createEventSchema.parse(req.body);
+      const { name, capacity, image_url, event_date, location } = createEventSchema.parse(req.body);
       const result = await pool.query(
-        `INSERT INTO events (name, capacity, organiser_id)
-         VALUES ($1, $2, $3)
-         RETURNING id, name, capacity, organiser_id, created_at`,
-        [name, capacity, req.user.id]
+        `INSERT INTO events (name, capacity, organiser_id, image_url, event_date, location)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, name, capacity, organiser_id, image_url, event_date, location, created_at`,
+        [name, capacity, req.user.id, image_url ?? null, event_date ?? null, location ?? null]
       );
       const event = result.rows[0];
       return res.status(201).json({
@@ -61,17 +128,20 @@ function createEventsRouter(pool, config) {
     }
   });
 
-  // ADMIN + organizer only: update event name or capacity
+  // ADMIN + organizer only: update event metadata or capacity
   router.patch('/events/:id', requireRole('ADMIN'), async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
-      const { name, capacity } = updateEventSchema.parse(req.body);
+      const { name, capacity, image_url, event_date, location } = updateEventSchema.parse(req.body);
 
       const updated = await updateEventForOrganiser(pool, {
         eventId,
         organiserId: req.user.id,
         name,
         capacity,
+        image_url,
+        event_date,
+        location,
       });
       return res.status(200).json(updated);
     } catch (err) {

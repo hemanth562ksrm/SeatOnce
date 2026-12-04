@@ -14,6 +14,9 @@ const AVAILABILITY_QUERY = `
     e.name,
     e.capacity,
     e.organiser_id,
+    e.image_url,
+    e.event_date,
+    e.location,
     e.created_at,
     t.now_ts AS server_time,
     COALESCE(

@@ -6,10 +6,10 @@ const { getEventAvailability } = require('./eventQueries');
  * Updates an event's name and/or capacity for its organizer.
  * Locks the event row FOR UPDATE and prevents reducing capacity below active seats in use.
  */
-async function updateEventForOrganiser(pool, { eventId, organiserId, name, capacity }) {
+async function updateEventForOrganiser(pool, { eventId, organiserId, name, capacity, image_url, event_date, location }) {
   return withTransaction(pool, async (client) => {
     const evRes = await client.query(
-      'SELECT id, name, capacity, organiser_id, created_at FROM events WHERE id = $1 FOR UPDATE',
+      'SELECT id, name, capacity, organiser_id, image_url, event_date, location, created_at FROM events WHERE id = $1 FOR UPDATE',
       [eventId]
     );
 
@@ -38,10 +38,13 @@ async function updateEventForOrganiser(pool, { eventId, organiserId, name, capac
 
     const nextName = name !== undefined ? name : current.name;
     const nextCapacity = capacity !== undefined ? capacity : current.capacity;
+    const nextImageUrl = image_url !== undefined ? image_url : current.image_url;
+    const nextEventDate = event_date !== undefined ? event_date : current.event_date;
+    const nextLocation = location !== undefined ? location : current.location;
 
     await client.query(
-      'UPDATE events SET name = $1, capacity = $2 WHERE id = $3',
-      [nextName, nextCapacity, eventId]
+      'UPDATE events SET name = $1, capacity = $2, image_url = $3, event_date = $4, location = $5 WHERE id = $6',
+      [nextName, nextCapacity, nextImageUrl, nextEventDate, nextLocation, eventId]
     );
 
     const updated = await getEventAvailability(client, eventId, nowTs);
@@ -110,6 +113,9 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
        e.name,
        e.capacity,
        e.organiser_id,
+       e.image_url,
+       e.event_date,
+       e.location,
        e.created_at,
        t.now_ts AS server_time,
        COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'held' AND r.expires_at > t.now_ts), 0)::int AS active_holds,
