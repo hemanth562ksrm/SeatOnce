@@ -22,10 +22,10 @@ async function seed(pool) {
   const passwordHash = await bcrypt.hash(unusableSecret, Number(process.env.BCRYPT_ROUNDS) || 10);
 
   const userRes = await pool.query(
-    `INSERT INTO users (email, password_hash, name)
-     VALUES ($1, $2, $3)
-     ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name
-     RETURNING id, email`,
+    `INSERT INTO users (email, password_hash, name, role)
+     VALUES ($1, $2, $3, 'ADMIN')
+     ON CONFLICT (email) DO UPDATE SET name = EXCLUDED.name, role = 'ADMIN'
+     RETURNING id, email, role`,
     [DEMO_ORGANISER_EMAIL, passwordHash, DEMO_ORGANISER_NAME]
   );
   const organiserId = userRes.rows[0].id;

@@ -42,9 +42,9 @@ SeatOnce/
 
 ## Database Schema
 
-Defined in [001_initial_schema.sql](backend/migrations/001_initial_schema.sql):
+Defined in [001_initial_schema.sql](backend/migrations/001_initial_schema.sql) and [002_add_user_roles.sql](backend/migrations/002_add_user_roles.sql):
 
-- `users(id, email UNIQUE CHECK (email = lower(email)), password_hash, name, created_at)`
+- `users(id, email UNIQUE CHECK (email = lower(email)), password_hash, name, role IN ('ADMIN','USER') DEFAULT 'USER', created_at)`
 - `events(id, name, capacity CHECK (capacity > 0 AND capacity <= 100000), organiser_id, created_at)`
 - `reservations(id, event_id, user_id, seats CHECK (seats > 0), status IN ('held','confirmed','cancelled','expired'), expires_at, created_at, confirmed_at, cancelled_at)`
 - `idempotency_keys(user_id, key, reservation_id, response_json, created_at, PRIMARY KEY (user_id, key))`
@@ -70,8 +70,9 @@ Defined in [001_initial_schema.sql](backend/migrations/001_initial_schema.sql):
 | **G1** | No oversell under concurrent holds | `backend/src/services/holdService.js`<br>`backend/src/services/eventQueries.js` | `createHold`<br>`getEventAvailability` |
 | **G2** | Lazy expiry (correct without sweeper) + housekeeping sweeper | `backend/src/services/eventQueries.js`<br>`backend/src/services/confirmService.js`<br>`backend/src/services/sweeper.js` | `queryEventsAvailability`<br>`confirmHold`<br>`sweepExpiredHolds`, `startSweeper` |
 | **G3** | Idempotent hold confirmation & key-reuse protection | `backend/src/services/confirmService.js`<br>`backend/src/routes/reservations.js` | `confirmHold`<br>`POST /holds/:id/confirm` handler |
-| **G4** | Owner-only access & double-cancel safety | `backend/src/middleware/auth.js`<br>`backend/src/services/confirmService.js`<br>`backend/src/services/cancelService.js`<br>`backend/src/routes/reservations.js` | `requireAuth`<br>`confirmHold`<br>`cancelReservation`<br>`GET /me/reservations` handler |
+| **G4** | Owner-only access & double-cancel safety | `backend/src/middleware/auth.js`<br>`backend/src/services/confirmService.js`<br>`backend/src/services/cancelService.js`<br>`backend/src/routes/reservations.js` | `requireAuth`, `requireRole`<br>`confirmHold`<br>`cancelReservation`<br>`GET /me/reservations` handler |
 | **G5** | Exact reconciliation (`available = capacity - active_holds - confirmed`) | `backend/src/services/eventQueries.js`<br>`backend/src/routes/events.js` | `queryEventsAvailability`, `getEventAvailability`<br>`GET /events/:id/reconcile` handler |
+| **RBAC** | `ADMIN` vs `USER` role enforcement & organizer-only event management | `backend/src/middleware/auth.js`<br>`backend/src/routes/auth.js`<br>`backend/src/services/adminService.js`<br>`backend/src/routes/admin.js` | `requireRole`<br>`POST /auth/signup`, `POST /auth/admin/signup`<br>`updateEventForOrganiser`, `deleteEventForOrganiser`, `listOrganiserEventsWithStats`, `getOrganiserEventReservations`<br>`createAdminRouter` |
 
 ---
 
@@ -90,6 +91,7 @@ See `backend/.env.example`:
 | `PORT` | No | `3000` | HTTP server port |
 | `SWEEPER_INTERVAL_MS` | No | `12000` | Background sweeper interval in ms |
 | `PG_POOL_MAX` | No | `25` | Maximum PostgreSQL pool connections |
+| `ADMIN_INVITE_CODE` | No | `""` | Optional secret required for `POST /auth/admin/signup` (disabled when blank) |
 
 ---
 
@@ -101,6 +103,7 @@ cp .env.example .env
 # Edit backend/.env with your DATABASE_URL and JWT_SECRET
 npm install
 npm run migrate   # optional; migrations also run automatically on startup
+npm run create-admin -- admin@example.com Password123 "Site Admin"
 npm run seed      # optional; idempotently seeds demo events (never runs on startup)
 npm start
 ```
@@ -161,7 +164,7 @@ Verifying SeatOnce guarantees against http://127.0.0.1:3000
 [PASS] 1. Oversell (cap=1, 100 concurrent users) — 1 created (201), 99 rejected (409)
 [PASS] 2. Oversell (cap=10, 60 mixed 1-3 seat holds) — 10/10 seats held across 6 holds
 [PASS] 3. Idempotency (20 parallel confirms, 422 reuse, 400 missing) — All 20 responses identical, reuse=422, missing=400
-[PASS] 4. Authorisation (cross-user confirm/cancel/list) — Cross-user actions returned 404, A intact, B isolated
+[PASS] 4. Authorisation (RBAC + cross-user confirm/cancel/list) — USER admin calls=403, cross-user=404, A intact, B isolated
 [PASS] 5. Expiry (no sweeper, short TTL) — Expired after 0.5s: second user re-held seats, expired confirm=410
 [PASS] 6. Double cancel frees seats only once — Available=3 (capacity 5 - active_holds 2)
 [PASS] 7. Reconciliation across all created events — 6 events checked; /events/:id matches /reconcile and balanced=true
@@ -196,12 +199,29 @@ curl -X POST http://localhost:3000/auth/login \
   -d '{"email":"alice@example.com","password":"Password123"}'
 ```
 
-### `POST /events`
+### `POST /events` *(ADMIN only)*
 ```bash
 curl -X POST http://localhost:3000/events \
-  -H "Authorization: Bearer $TOKEN" \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"name":"City Bus 9AM","capacity":40}'
+```
+
+### `PATCH /events/:id` and `DELETE /events/:id` *(ADMIN + organizer only)*
+```bash
+curl -X PATCH http://localhost:3000/events/$EVENT_ID \
+  -H "Authorization: Bearer $ADMIN_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"City Bus 10AM","capacity":45}'
+
+curl -X DELETE http://localhost:3000/events/$EVENT_ID \
+  -H "Authorization: Bearer $ADMIN_TOKEN"
+```
+
+### `GET /admin/events` and `GET /admin/events/:id/reservations` *(ADMIN + organizer only)*
+```bash
+curl http://localhost:3000/admin/events -H "Authorization: Bearer $ADMIN_TOKEN"
+curl http://localhost:3000/admin/events/$EVENT_ID/reservations -H "Authorization: Bearer $ADMIN_TOKEN"
 ```
 
 ### `GET /events` and `GET /events/:id`

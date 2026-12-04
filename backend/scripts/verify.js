@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const argUrl = process.argv[2] || process.env.BASE_URL || '';
 const DEFAULT_LOCAL_URL = `http://127.0.0.1:${process.env.PORT || 3000}`;
 
-const createdEventIds = [];
+const createdEvents = []; // { id, adminToken }
 const results = [];
 
 function record(name, status, detail) {
@@ -40,15 +40,53 @@ async function signupFresh(baseUrl, tag) {
   return { token: res.body.token, user: res.body.user, email, password };
 }
 
-async function createEvent(baseUrl, token, name, capacity) {
+async function getAdminAccount(baseUrl, tag, inviteCode, dbPool = null) {
+  if (inviteCode) {
+    const email = `verify-admin-${tag}-${Date.now()}-${crypto.randomUUID().slice(0, 8)}@example.com`;
+    const password = 'VerifyAdminPassword123!';
+    const res = await jsonFetch(`${baseUrl}/auth/admin/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: `Admin ${tag}`, email, password, inviteCode }),
+    });
+    assert.strictEqual(res.status, 201, `Expected 201 on admin signup, got ${res.status}`);
+    return { token: res.body.token, user: res.body.user, email, password };
+  }
+
+  if (dbPool) {
+    const user = await signupFresh(baseUrl, `adm-${tag}`);
+    await dbPool.query("UPDATE users SET role = 'ADMIN' WHERE id = $1", [user.user.id]);
+    const login = await jsonFetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: user.email, password: user.password }),
+    });
+    assert.strictEqual(login.status, 200);
+    return { token: login.body.token, user: login.body.user, email: user.email, password: user.password };
+  }
+
+  if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+    const login = await jsonFetch(`${baseUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: process.env.ADMIN_EMAIL, password: process.env.ADMIN_PASSWORD }),
+    });
+    assert.strictEqual(login.status, 200, `Admin login failed: ${login.status}`);
+    return { token: login.body.token, user: login.body.user };
+  }
+
+  throw new Error('Admin credentials unavailable (set ADMIN_INVITE_CODE, ADMIN_EMAIL/ADMIN_PASSWORD, or DATABASE_URL)');
+}
+
+async function createEvent(baseUrl, adminToken, name, capacity) {
   const res = await jsonFetch(`${baseUrl}/events`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}` },
     body: JSON.stringify({ name, capacity }),
   });
   assert.strictEqual(res.status, 201, `Expected 201 on createEvent, got ${res.status}: ${JSON.stringify(res.body)}`);
   if (baseUrl === activeBaseUrl) {
-    createdEventIds.push(res.body.id);
+    createdEvents.push({ id: res.body.id, adminToken });
   }
   return res.body;
 }
@@ -57,7 +95,12 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-async function startEphemeralServer({ holdTtlSeconds = 120, withSweeper = true } = {}) {
+let ephemeralSeq = 0;
+
+async function startEphemeralServer({ holdTtlSeconds = 120, withSweeper = true, inviteCode = 'verify-invite-code' } = {}) {
+  const seq = ++ephemeralSeq;
+  const pgPort = 54341 + seq;
+  const pgTag = `verify-${process.pid}-${seq}`;
   const { loadConfig } = require('../src/config');
   const { createPool } = require('../src/db');
   const { migrate } = require('../src/migrate');
@@ -71,13 +114,13 @@ async function startEphemeralServer({ holdTtlSeconds = 120, withSweeper = true }
     const path = require('path');
     const fs = require('fs');
     const { default: EmbeddedPostgres } = await import('embedded-postgres');
-    const dataDir = path.join(__dirname, '..', '.embedded-pg', `verify-${process.pid}`);
+    const dataDir = path.join(__dirname, '..', '.embedded-pg', pgTag);
     fs.rmSync(dataDir, { recursive: true, force: true });
     embeddedPg = new EmbeddedPostgres({
       databaseDir: dataDir,
       user: 'postgres',
       password: 'password',
-      port: 54341,
+      port: pgPort,
       persistent: false,
       onLog: () => {},
       onError: () => {},
@@ -85,7 +128,7 @@ async function startEphemeralServer({ holdTtlSeconds = 120, withSweeper = true }
     await embeddedPg.initialise();
     await embeddedPg.start();
     await embeddedPg.createDatabase('seatonce_verify');
-    dbUrl = 'postgres://postgres:password@127.0.0.1:54341/seatonce_verify';
+    dbUrl = `postgres://postgres:password@127.0.0.1:${pgPort}/seatonce_verify`;
   }
 
   const config = loadConfig({
@@ -95,6 +138,7 @@ async function startEphemeralServer({ holdTtlSeconds = 120, withSweeper = true }
     HOLD_TTL_SECONDS: String(holdTtlSeconds),
     BCRYPT_ROUNDS: process.env.BCRYPT_ROUNDS || '4',
     PG_POOL_MAX: process.env.PG_POOL_MAX || '30',
+    ADMIN_INVITE_CODE: inviteCode,
   });
 
   const pool = createPool(config.databaseUrl, config.pgPoolMax);
@@ -111,6 +155,7 @@ async function startEphemeralServer({ holdTtlSeconds = 120, withSweeper = true }
   return {
     url,
     pool,
+    inviteCode,
     async stop() {
       if (sweeper) sweeper.stop();
       if (typeof server.closeIdleConnections === 'function') server.closeIdleConnections();
@@ -121,7 +166,7 @@ async function startEphemeralServer({ holdTtlSeconds = 120, withSweeper = true }
           const path = require('path');
           const fs = require('fs');
           const { execFileSync } = require('child_process');
-          const dataDir = path.join(__dirname, '..', '.embedded-pg', `verify-${process.pid}`);
+          const dataDir = path.join(__dirname, '..', '.embedded-pg', pgTag);
           const pgCtl = path.join(__dirname, '..', 'node_modules', '@embedded-postgres', 'windows-x64', 'native', 'bin', 'pg_ctl.exe');
           try { execFileSync(pgCtl, ['-D', dataDir, 'stop', '-m', 'immediate'], { stdio: 'ignore', timeout: 5000 }); } catch {}
           embeddedPg.process = undefined;
@@ -136,11 +181,11 @@ async function startEphemeralServer({ holdTtlSeconds = 120, withSweeper = true }
 
 let activeBaseUrl = '';
 
-async function runCheck1(baseUrl) {
+async function runCheck1(baseUrl, admin) {
   const users = await Promise.all(
     Array.from({ length: 100 }, (_, i) => signupFresh(baseUrl, `c1-${i}`))
   );
-  const ev = await createEvent(baseUrl, users[0].token, `Verify Cap1 ${Date.now()}`, 1);
+  const ev = await createEvent(baseUrl, admin.token, `Verify Cap1 ${Date.now()}`, 1);
 
   const holds = await Promise.all(
     users.map((u) =>
@@ -159,11 +204,11 @@ async function runCheck1(baseUrl) {
   record('1. Oversell (cap=1, 100 concurrent users)', 'PASS', '1 created (201), 99 rejected (409)');
 }
 
-async function runCheck2(baseUrl) {
+async function runCheck2(baseUrl, admin) {
   const users = await Promise.all(
     Array.from({ length: 60 }, (_, i) => signupFresh(baseUrl, `c10-${i}`))
   );
-  const ev = await createEvent(baseUrl, users[0].token, `Verify Cap10 ${Date.now()}`, 10);
+  const ev = await createEvent(baseUrl, admin.token, `Verify Cap10 ${Date.now()}`, 10);
 
   const holds = await Promise.all(
     users.map((u, idx) =>
@@ -183,9 +228,9 @@ async function runCheck2(baseUrl) {
   record('2. Oversell (cap=10, 60 mixed 1-3 seat holds)', 'PASS', `${totalSeats}/10 seats held across ${ok.length} holds`);
 }
 
-async function runCheck3(baseUrl) {
+async function runCheck3(baseUrl, admin) {
   const u = await signupFresh(baseUrl, 'idem');
-  const ev = await createEvent(baseUrl, u.token, `Verify Idempotency ${Date.now()}`, 5);
+  const ev = await createEvent(baseUrl, admin.token, `Verify Idempotency ${Date.now()}`, 5);
   const authH = { 'Content-Type': 'application/json', Authorization: `Bearer ${u.token}` };
 
   const h1 = await jsonFetch(`${baseUrl}/events/${ev.id}/hold`, {
@@ -236,10 +281,23 @@ async function runCheck3(baseUrl) {
   record('3. Idempotency (20 parallel confirms, 422 reuse, 400 missing)', 'PASS', 'All 20 responses identical, reuse=422, missing=400');
 }
 
-async function runCheck4(baseUrl) {
+async function runCheck4(baseUrl, admin) {
   const userA = await signupFresh(baseUrl, 'authA');
   const userB = await signupFresh(baseUrl, 'authB');
-  const ev = await createEvent(baseUrl, userA.token, `Verify Auth ${Date.now()}`, 5);
+  const ev = await createEvent(baseUrl, admin.token, `Verify Auth ${Date.now()}`, 5);
+
+  // Also assert normal USER cannot call admin endpoints (403)
+  const userCreate = await jsonFetch(`${baseUrl}/events`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${userA.token}` },
+    body: JSON.stringify({ name: 'Unauthorized Event', capacity: 5 }),
+  });
+  assert.strictEqual(userCreate.status, 403, `Expected 403 for USER POST /events, got ${userCreate.status}`);
+
+  const userAdminList = await jsonFetch(`${baseUrl}/admin/events`, {
+    headers: { Authorization: `Bearer ${userA.token}` },
+  });
+  assert.strictEqual(userAdminList.status, 403, `Expected 403 for USER GET /admin/events, got ${userAdminList.status}`);
 
   const holdA = await jsonFetch(`${baseUrl}/events/${ev.id}/hold`, {
     method: 'POST',
@@ -286,12 +344,12 @@ async function runCheck4(baseUrl) {
     "User B's bookings must never contain User A's reservation"
   );
 
-  record('4. Authorisation (cross-user confirm/cancel/list)', 'PASS', 'Cross-user actions returned 404, A intact, B isolated');
+  record('4. Authorisation (RBAC + cross-user confirm/cancel/list)', 'PASS', 'USER admin calls=403, cross-user=404, A intact, B isolated');
 }
 
-async function runCheck5(baseUrl) {
+async function runCheck5(baseUrl, admin) {
   const probeUser = await signupFresh(baseUrl, 'ttlprobe');
-  const probeEv = await createEvent(baseUrl, probeUser.token, `Verify TTL Probe ${Date.now()}`, 1);
+  const probeEv = await createEvent(baseUrl, admin.token, `Verify TTL Probe ${Date.now()}`, 1);
   const probeHold = await jsonFetch(`${baseUrl}/events/${probeEv.id}/hold`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${probeUser.token}` },
@@ -300,6 +358,7 @@ async function runCheck5(baseUrl) {
   assert.strictEqual(probeHold.status, 201);
 
   let targetUrl = baseUrl;
+  let targetAdmin = admin;
   let tempServer = null;
 
   if (probeHold.body.ttl_seconds > 3) {
@@ -311,23 +370,20 @@ async function runCheck5(baseUrl) {
       );
       return;
     }
-    // Cancel probe hold on main local server so books stay tidy
     await jsonFetch(`${baseUrl}/reservations/${probeHold.body.id}/cancel`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${probeUser.token}` },
     });
 
-    if (!process.env.DATABASE_URL && !process.env.TEST_DATABASE_URL) {
-      // Check if local postgres isn't configured in env; start ephemeral server with HOLD_TTL_SECONDS=0.5 and sweeper OFF
-    }
     tempServer = await startEphemeralServer({ holdTtlSeconds: 0.5, withSweeper: false });
     targetUrl = tempServer.url;
+    targetAdmin = await getAdminAccount(targetUrl, 'exp', tempServer.inviteCode, tempServer.pool);
   }
 
   try {
     const u1 = await signupFresh(targetUrl, 'exp1');
     const u2 = await signupFresh(targetUrl, 'exp2');
-    const ev = await createEvent(targetUrl, u1.token, `Verify Expiry ${Date.now()}`, 2);
+    const ev = await createEvent(targetUrl, targetAdmin.token, `Verify Expiry ${Date.now()}`, 2);
 
     const h1 = await jsonFetch(`${targetUrl}/events/${ev.id}/hold`, {
       method: 'POST',
@@ -353,7 +409,7 @@ async function runCheck5(baseUrl) {
     assert.strictEqual(lateConfirm.status, 410, `Expected 410 on expired hold confirm, got ${lateConfirm.status}`);
 
     const rec = await jsonFetch(`${targetUrl}/events/${ev.id}/reconcile`, {
-      headers: { Authorization: `Bearer ${u1.token}` },
+      headers: { Authorization: `Bearer ${targetAdmin.token}` },
     });
     assert.strictEqual(rec.status, 200);
     assert.strictEqual(rec.body.balanced, true);
@@ -368,10 +424,10 @@ async function runCheck5(baseUrl) {
   }
 }
 
-async function runCheck6(baseUrl) {
+async function runCheck6(baseUrl, admin) {
   const u1 = await signupFresh(baseUrl, 'dc1');
   const u2 = await signupFresh(baseUrl, 'dc2');
-  const ev = await createEvent(baseUrl, u1.token, `Verify Double Cancel ${Date.now()}`, 5);
+  const ev = await createEvent(baseUrl, admin.token, `Verify Double Cancel ${Date.now()}`, 5);
 
   const h1 = await jsonFetch(`${baseUrl}/events/${ev.id}/hold`, {
     method: 'POST',
@@ -404,7 +460,7 @@ async function runCheck6(baseUrl) {
   assert.strictEqual(c2.status, 200);
 
   const rec = await jsonFetch(`${baseUrl}/events/${ev.id}/reconcile`, {
-    headers: { Authorization: `Bearer ${u1.token}` },
+    headers: { Authorization: `Bearer ${admin.token}` },
   });
   assert.strictEqual(rec.body.confirmed, 0);
   assert.strictEqual(rec.body.active_holds, 2);
@@ -415,11 +471,10 @@ async function runCheck6(baseUrl) {
 }
 
 async function runCheck7(baseUrl) {
-  const u = await signupFresh(baseUrl, 'rec');
-  for (const id of createdEventIds) {
+  for (const { id, adminToken } of createdEvents) {
     const [detail, rec] = await Promise.all([
-      jsonFetch(`${baseUrl}/events/${id}`, { headers: { Authorization: `Bearer ${u.token}` } }),
-      jsonFetch(`${baseUrl}/events/${id}/reconcile`, { headers: { Authorization: `Bearer ${u.token}` } }),
+      jsonFetch(`${baseUrl}/events/${id}`, { headers: { Authorization: `Bearer ${adminToken}` } }),
+      jsonFetch(`${baseUrl}/events/${id}/reconcile`, { headers: { Authorization: `Bearer ${adminToken}` } }),
     ]);
     assert.strictEqual(detail.status, 200);
     assert.strictEqual(rec.status, 200);
@@ -435,12 +490,14 @@ async function runCheck7(baseUrl) {
   record(
     '7. Reconciliation across all created events',
     'PASS',
-    `${createdEventIds.length} events checked; /events/:id matches /reconcile and balanced=true`
+    `${createdEvents.length} events checked; /events/:id matches /reconcile and balanced=true`
   );
 }
 
 async function main() {
   let ownedServer = null;
+  let localPool = null;
+  let inviteCode = process.env.ADMIN_INVITE_CODE || '';
   let baseUrl = (argUrl || DEFAULT_LOCAL_URL).replace(/\/+$/, '');
 
   if (!argUrl) {
@@ -450,6 +507,8 @@ async function main() {
     } catch {
       ownedServer = await startEphemeralServer({ holdTtlSeconds: 120, withSweeper: true });
       baseUrl = ownedServer.url;
+      inviteCode = ownedServer.inviteCode;
+      localPool = ownedServer.pool;
       console.log(`Started ephemeral verification server at ${baseUrl}`);
     }
   } else {
@@ -459,10 +518,24 @@ async function main() {
     }
   }
 
+  if (!localPool && isLocalUrl(baseUrl) && process.env.DATABASE_URL) {
+    const { createPool } = require('../src/db');
+    localPool = createPool(process.env.DATABASE_URL, 2);
+  }
+
   activeBaseUrl = baseUrl;
   console.log(`Verifying SeatOnce guarantees against ${baseUrl}\n`);
 
-  const checks = [runCheck1, runCheck2, runCheck3, runCheck4, runCheck5, runCheck6, runCheck7];
+  const admin = await getAdminAccount(baseUrl, 'main', inviteCode, localPool);
+  const checks = [
+    (url) => runCheck1(url, admin),
+    (url) => runCheck2(url, admin),
+    (url) => runCheck3(url, admin),
+    (url) => runCheck4(url, admin),
+    (url) => runCheck5(url, admin),
+    (url) => runCheck6(url, admin),
+    (url) => runCheck7(url),
+  ];
   let failed = false;
 
   try {
@@ -475,6 +548,7 @@ async function main() {
       }
     }
   } finally {
+    if (localPool && !ownedServer) await localPool.end();
     if (ownedServer) await ownedServer.stop();
   }
 

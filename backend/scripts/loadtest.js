@@ -37,12 +37,60 @@ async function run() {
     throw new Error(`Signup failed: ${signup.status} ${JSON.stringify(signup.body)}`);
   }
 
-  const token = signup.body.token;
+  const userToken = signup.body.token;
+  let adminToken = '';
+
+  if (process.env.ADMIN_EMAIL && process.env.ADMIN_PASSWORD) {
+    const login = await jsonFetch(`${targetUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: process.env.ADMIN_EMAIL,
+        password: process.env.ADMIN_PASSWORD,
+      }),
+    });
+    if (login.status !== 200) throw new Error(`Admin login failed: ${login.status}`);
+    adminToken = login.body.token;
+  } else if (process.env.ADMIN_INVITE_CODE) {
+    const adminEmail = `loadtest-admin-${Date.now()}@example.com`;
+    const adminSignup = await jsonFetch(`${targetUrl}/auth/admin/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: adminEmail,
+        password,
+        name: 'Loadtest Admin',
+        inviteCode: process.env.ADMIN_INVITE_CODE,
+      }),
+    });
+    if (adminSignup.status !== 201) throw new Error(`Admin signup failed: ${adminSignup.status}`);
+    adminToken = adminSignup.body.token;
+  } else if (process.env.DATABASE_URL) {
+    const { createPool } = require('../src/db');
+    const pool = createPool(process.env.DATABASE_URL, 2);
+    const adminEmail = `loadtest-admin-${Date.now()}@example.com`;
+    const su = await jsonFetch(`${targetUrl}/auth/signup`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: adminEmail, password, name: 'Loadtest Admin' }),
+    });
+    await pool.query("UPDATE users SET role = 'ADMIN' WHERE id = $1", [su.body.user.id]);
+    await pool.end();
+    const li = await jsonFetch(`${targetUrl}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: adminEmail, password }),
+    });
+    adminToken = li.body.token;
+  } else {
+    throw new Error('Set ADMIN_EMAIL/ADMIN_PASSWORD, ADMIN_INVITE_CODE, or DATABASE_URL for loadtest event creation');
+  }
+
   const eventRes = await jsonFetch(`${targetUrl}/events`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${adminToken}`,
     },
     body: JSON.stringify({ name: `Loadtest Event ${Date.now()}`, capacity }),
   });
@@ -61,7 +109,7 @@ async function run() {
     duration,
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${userToken}`,
     },
     body: JSON.stringify({ seats: 1 }),
   });
@@ -76,7 +124,7 @@ async function run() {
   }
 
   const reconcile = await jsonFetch(`${targetUrl}/events/${eventId}/reconcile`, {
-    headers: { Authorization: `Bearer ${token}` },
+    headers: { Authorization: `Bearer ${adminToken}` },
   });
 
   console.log('Reconcile result:', reconcile.body);
