@@ -1,6 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const { confirmHold } = require('../services/confirmService');
+const { cancelReservation } = require('../services/cancelService');
 const { AppError } = require('../middleware/errorHandler');
 
 const uuidSchema = z.string().uuid('Invalid reservation ID');
@@ -28,6 +29,20 @@ function createReservationsRouter(pool) {
       });
 
       return res.status(200).json(booking);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/reservations/:id/cancel', async (req, res, next) => {
+    try {
+      const reservationId = uuidSchema.parse(req.params.id);
+      const reservation = await cancelReservation(pool, {
+        reservationId,
+        userId: req.user.id,
+      });
+
+      return res.status(200).json(reservation);
     } catch (err) {
       return next(err);
     }
