@@ -5,6 +5,7 @@ const {
   resetDb,
   buildTestApp,
   signupUser,
+  signupAdmin,
   createEvent,
 } = require('./helpers/dbHelper');
 
@@ -30,9 +31,10 @@ describe('Cancel and expiry', () => {
   });
 
   test('Cancelling a hold or confirmed booking twice frees seats only once', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const user1 = await signupUser(app, 1);
     const user2 = await signupUser(app, 2);
-    const event = await createEvent(app, user1.token, 'Workshop', 5);
+    const event = await createEvent(app, admin.token, 'Workshop', 5);
 
     const hold = await request(app)
       .post(`/events/${event.id}/hold`)
@@ -92,9 +94,10 @@ describe('Cancel and expiry', () => {
   });
 
   test("User B cannot cancel User A's hold or booking (404) and A's data is unchanged", async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const userA = await signupUser(app, 1, 'ua_');
     const userB = await signupUser(app, 2, 'ub_');
-    const event = await createEvent(app, userA.token, 'Bus', 3);
+    const event = await createEvent(app, admin.token, 'Bus', 3);
 
     const hold = await request(app)
       .post(`/events/${event.id}/hold`)
@@ -122,9 +125,10 @@ describe('Cancel and expiry', () => {
 
   test('Expired hold seats become bookable again with no sweeper running', async () => {
     const { app: shortApp } = buildTestApp(pool, { HOLD_TTL_SECONDS: '0.25' });
+    const admin = await signupAdmin(shortApp, pool, 1);
     const userA = await signupUser(shortApp, 1, 'expa_');
     const userB = await signupUser(shortApp, 2, 'expb_');
-    const event = await createEvent(shortApp, userA.token, 'Last Seat', 1);
+    const event = await createEvent(shortApp, admin.token, 'Last Seat', 1);
 
     const holdA = await request(shortApp)
       .post(`/events/${event.id}/hold`)
@@ -158,8 +162,9 @@ describe('Cancel and expiry', () => {
 
   test('Sweeper marks expired holds as expired without affecting active holds or confirmed bookings', async () => {
     const { app: shortApp } = buildTestApp(pool, { HOLD_TTL_SECONDS: '0.2' });
+    const admin = await signupAdmin(shortApp, pool, 1);
     const user = await signupUser(shortApp, 1, 'sw_');
-    const event = await createEvent(shortApp, user.token, 'Sweep Test', 5);
+    const event = await createEvent(shortApp, admin.token, 'Sweep Test', 5);
 
     const expiredHold = await request(shortApp)
       .post(`/events/${event.id}/hold`)

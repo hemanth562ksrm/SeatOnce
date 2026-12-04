@@ -43,6 +43,27 @@ async function signupUser(app, idx, prefix = 'user') {
   return res.body;
 }
 
+async function signupAdmin(app, pool, idx = 1, prefix = 'admin') {
+  const email = `${prefix}${idx}@example.com`;
+  const password = 'Password123';
+  const signup = await request(app).post('/auth/signup').send({
+    email,
+    password,
+    name: `Admin ${idx}`,
+  });
+  if (signup.status !== 201) {
+    throw new Error(`Admin signup failed: ${signup.status} ${JSON.stringify(signup.body)}`);
+  }
+
+  await pool.query("UPDATE users SET role = 'ADMIN' WHERE id = $1", [signup.body.user.id]);
+
+  const login = await request(app).post('/auth/login').send({ email, password });
+  if (login.status !== 200) {
+    throw new Error(`Admin login failed: ${login.status} ${JSON.stringify(login.body)}`);
+  }
+  return login.body;
+}
+
 async function createEvent(app, token, name = 'Concert', capacity = 10) {
   const res = await request(app)
     .post('/events')
@@ -60,5 +81,6 @@ module.exports = {
   resetDb,
   buildTestApp,
   signupUser,
+  signupAdmin,
   createEvent,
 };

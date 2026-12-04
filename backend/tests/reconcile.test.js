@@ -4,6 +4,7 @@ const {
   resetDb,
   buildTestApp,
   signupUser,
+  signupAdmin,
   createEvent,
 } = require('./helpers/dbHelper');
 
@@ -30,9 +31,10 @@ describe('My bookings and reconcile endpoints', () => {
 
   test('GET /me/reservations returns only caller reservations with live status and remaining TTL', async () => {
     const { app: shortApp } = buildTestApp(pool, { HOLD_TTL_SECONDS: '0.3' });
+    const admin = await signupAdmin(shortApp, pool, 1);
     const userA = await signupUser(shortApp, 1, 'mya_');
     const userB = await signupUser(shortApp, 2, 'myb_');
-    const event = await createEvent(shortApp, userA.token, 'Showcase', 10);
+    const event = await createEvent(shortApp, admin.token, 'Showcase', 10);
 
     const holdA1 = await request(shortApp)
       .post(`/events/${event.id}/hold`)
@@ -69,8 +71,9 @@ describe('My bookings and reconcile endpoints', () => {
   });
 
   test('GET /events/:id/reconcile balances across hold, confirm, cancel, and expiry', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const user = await signupUser(app, 1);
-    const event = await createEvent(app, user.token, 'Reconcile Show', 10);
+    const event = await createEvent(app, admin.token, 'Reconcile Show', 10);
 
     const h1 = await request(app)
       .post(`/events/${event.id}/hold`)
@@ -88,7 +91,7 @@ describe('My bookings and reconcile endpoints', () => {
 
     let rec = await request(app)
       .get(`/events/${event.id}/reconcile`)
-      .set('Authorization', `Bearer ${user.token}`);
+      .set('Authorization', `Bearer ${admin.token}`);
     expect(rec.status).toBe(200);
     expect(rec.body).toMatchObject({
       capacity: 10,
@@ -104,7 +107,7 @@ describe('My bookings and reconcile endpoints', () => {
 
     rec = await request(app)
       .get(`/events/${event.id}/reconcile`)
-      .set('Authorization', `Bearer ${user.token}`);
+      .set('Authorization', `Bearer ${admin.token}`);
     expect(rec.body).toMatchObject({
       capacity: 10,
       active_holds: 0,

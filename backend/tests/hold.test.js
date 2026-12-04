@@ -4,6 +4,7 @@ const {
   resetDb,
   buildTestApp,
   signupUser,
+  signupAdmin,
   createEvent,
 } = require('./helpers/dbHelper');
 
@@ -25,12 +26,13 @@ describe('Events and concurrent seat holds', () => {
   });
 
   test('Validation rejects invalid capacities, invalid event names, and invalid seat counts', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const { token } = await signupUser(app, 1);
 
     for (const badName of ['', '  ', 'T', 'AB', 'x'.repeat(101)]) {
       const res = await request(app)
         .post('/events')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${admin.token}`)
         .send({ name: badName, capacity: 10 });
       expect(res.status).toBe(400);
     }
@@ -38,12 +40,12 @@ describe('Events and concurrent seat holds', () => {
     for (const badCap of [0, -5, 1.5, '10', null, 100001, 999999999]) {
       const res = await request(app)
         .post('/events')
-        .set('Authorization', `Bearer ${token}`)
+        .set('Authorization', `Bearer ${admin.token}`)
         .send({ name: 'Bad Event', capacity: badCap });
       expect(res.status).toBe(400);
     }
 
-    const event = await createEvent(app, token, 'Small Workshop', 3);
+    const event = await createEvent(app, admin.token, 'Small Workshop', 3);
 
     for (const badSeats of [0, -1, 1.5, 'abc', '2', null, 11, 999999999]) {
       const res = await request(app)
@@ -62,10 +64,11 @@ describe('Events and concurrent seat holds', () => {
   });
 
   test('Capacity-1 event with 100 concurrent holds from 100 different users: exactly 1 succeeds', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const users = await Promise.all(
       Array.from({ length: 100 }, (_, i) => signupUser(app, i, 'c1_'))
     );
-    const event = await createEvent(app, users[0].token, 'Single Seat VIP', 1);
+    const event = await createEvent(app, admin.token, 'Single Seat VIP', 1);
 
     const results = await Promise.all(
       users.map((u) =>
@@ -93,10 +96,11 @@ describe('Events and concurrent seat holds', () => {
   });
 
   test('Capacity-10 event with 50 concurrent 1-seat holds: exactly 10 succeed', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const users = await Promise.all(
       Array.from({ length: 50 }, (_, i) => signupUser(app, i, 'c10_'))
     );
-    const event = await createEvent(app, users[0].token, 'Bus Trip', 10);
+    const event = await createEvent(app, admin.token, 'Bus Trip', 10);
 
     const results = await Promise.all(
       users.map((u) =>
@@ -115,10 +119,11 @@ describe('Events and concurrent seat holds', () => {
   });
 
   test('Mixed concurrent hold sizes: seats in use never exceeds capacity', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const users = await Promise.all(
       Array.from({ length: 30 }, (_, i) => signupUser(app, i, 'mix_'))
     );
-    const event = await createEvent(app, users[0].token, 'Workshop', 15);
+    const event = await createEvent(app, admin.token, 'Workshop', 15);
     const sizes = [1, 2, 3, 4, 5, 2, 3, 1, 4, 2, 5, 3, 1, 2, 4, 3, 2, 1, 5, 3, 2, 4, 1, 3, 2, 1, 4, 2, 3, 5];
 
     const results = await Promise.all(

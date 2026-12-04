@@ -21,7 +21,9 @@ describe('Schema and migrations', () => {
     await migrate(pool);
 
     const res = await pool.query('SELECT version FROM schema_migrations ORDER BY version');
-    expect(res.rows.map((r) => r.version)).toContain('001_initial_schema.sql');
+    expect(res.rows.map((r) => r.version)).toEqual(
+      expect.arrayContaining(['001_initial_schema.sql', '002_add_user_roles.sql'])
+    );
   });
 
   test('required tables and indexes exist', async () => {
@@ -50,6 +52,12 @@ describe('Schema and migrations', () => {
     await expect(
       pool.query(
         "INSERT INTO users (email, password_hash, name) VALUES ('Upper@Example.com', 'hash', 'Alice')"
+      )
+    ).rejects.toThrow();
+
+    await expect(
+      pool.query(
+        "INSERT INTO users (email, password_hash, name, role) VALUES ('badrole@example.com', 'hash', 'Bad', 'SUPERADMIN')"
       )
     ).rejects.toThrow();
 

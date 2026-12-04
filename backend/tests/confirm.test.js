@@ -4,6 +4,7 @@ const {
   resetDb,
   buildTestApp,
   signupUser,
+  signupAdmin,
   createEvent,
 } = require('./helpers/dbHelper');
 
@@ -29,8 +30,9 @@ describe('Idempotent hold confirmation', () => {
   });
 
   test('Missing Idempotency-Key returns 400', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const user = await signupUser(app, 1);
-    const event = await createEvent(app, user.token, 'Show', 5);
+    const event = await createEvent(app, admin.token, 'Show', 5);
     const holdRes = await request(app)
       .post(`/events/${event.id}/hold`)
       .set('Authorization', `Bearer ${user.token}`)
@@ -43,8 +45,9 @@ describe('Idempotent hold confirmation', () => {
   });
 
   test('20 parallel confirms with the same key return identical 200 responses and create 1 booking', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const user = await signupUser(app, 1);
-    const event = await createEvent(app, user.token, 'Concert', 5);
+    const event = await createEvent(app, admin.token, 'Concert', 5);
     const holdRes = await request(app)
       .post(`/events/${event.id}/hold`)
       .set('Authorization', `Bearer ${user.token}`)
@@ -83,9 +86,10 @@ describe('Idempotent hold confirmation', () => {
   });
 
   test('Same Idempotency-Key reused for a different hold returns 422', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const user = await signupUser(app, 1);
-    const event1 = await createEvent(app, user.token, 'Event 1', 5);
-    const event2 = await createEvent(app, user.token, 'Event 2', 5);
+    const event1 = await createEvent(app, admin.token, 'Event 1', 5);
+    const event2 = await createEvent(app, admin.token, 'Event 2', 5);
 
     const hold1 = await request(app)
       .post(`/events/${event1.id}/hold`)
@@ -133,8 +137,9 @@ describe('Idempotent hold confirmation', () => {
   });
 
   test('Confirming an already confirmed hold with a different key returns 409', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const user = await signupUser(app, 1);
-    const event = await createEvent(app, user.token, 'Event', 5);
+    const event = await createEvent(app, admin.token, 'Event', 5);
     const hold = await request(app)
       .post(`/events/${event.id}/hold`)
       .set('Authorization', `Bearer ${user.token}`)
@@ -154,8 +159,9 @@ describe('Idempotent hold confirmation', () => {
   });
 
   test('Cancelling a confirmed booking keeps it cancelled on same-key confirm retry and rejects new key with 409', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const user = await signupUser(app, 1);
-    const event = await createEvent(app, user.token, 'Cancel After Confirm', 5);
+    const event = await createEvent(app, admin.token, 'Cancel After Confirm', 5);
     const hold = await request(app)
       .post(`/events/${event.id}/hold`)
       .set('Authorization', `Bearer ${user.token}`)
@@ -191,9 +197,10 @@ describe('Idempotent hold confirmation', () => {
   });
 
   test("User B cannot confirm User A's hold (404) and A's hold stays intact", async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const userA = await signupUser(app, 1, 'a_');
     const userB = await signupUser(app, 2, 'b_');
-    const event = await createEvent(app, userA.token, 'Private', 2);
+    const event = await createEvent(app, admin.token, 'Private', 2);
 
     const hold = await request(app)
       .post(`/events/${event.id}/hold`)
@@ -212,8 +219,9 @@ describe('Idempotent hold confirmation', () => {
 
   test('Expired hold returns 410 on confirm even with no sweeper running', async () => {
     const { app: shortApp } = buildTestApp(pool, { HOLD_TTL_SECONDS: '0.2' });
+    const admin = await signupAdmin(shortApp, pool, 1);
     const user = await signupUser(shortApp, 1);
-    const event = await createEvent(shortApp, user.token, 'Flash', 1);
+    const event = await createEvent(shortApp, admin.token, 'Flash', 1);
 
     const hold = await request(shortApp)
       .post(`/events/${event.id}/hold`)
@@ -232,8 +240,9 @@ describe('Idempotent hold confirmation', () => {
 
   test('Confirm starting before expiry that acquires event lock after expiry is rejected with 410', async () => {
     const { app: shortApp } = buildTestApp(pool, { HOLD_TTL_SECONDS: '0.4' });
+    const admin = await signupAdmin(shortApp, pool, 1);
     const user = await signupUser(shortApp, 1);
-    const event = await createEvent(shortApp, user.token, 'Lock Race', 1);
+    const event = await createEvent(shortApp, admin.token, 'Lock Race', 1);
 
     const hold = await request(shortApp)
       .post(`/events/${event.id}/hold`)

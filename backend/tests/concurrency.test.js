@@ -6,6 +6,7 @@ const {
   resetDb,
   buildTestApp,
   signupUser,
+  signupAdmin,
   createEvent,
 } = require('./helpers/dbHelper');
 
@@ -39,9 +40,10 @@ describe('Mixed concurrency chaos and lock isolation', () => {
   });
 
   test('Different events never block each other under FOR UPDATE locks', async () => {
+    const admin = await signupAdmin(app, pool, 1);
     const user = await signupUser(app, 1);
-    const eventA = await createEvent(app, user.token, 'Event A', 5);
-    const eventB = await createEvent(app, user.token, 'Event B', 5);
+    const eventA = await createEvent(app, admin.token, 'Event A', 5);
+    const eventB = await createEvent(app, admin.token, 'Event B', 5);
 
     const blocker = await pool.connect();
     await blocker.query('BEGIN');
@@ -65,10 +67,11 @@ describe('Mixed concurrency chaos and lock isolation', () => {
 
   test('Mixed concurrent hold / confirm / cancel / expiry on one event reconciles cleanly', async () => {
     const { app: shortApp } = buildTestApp(pool, { HOLD_TTL_SECONDS: '1.5' });
+    const admin = await signupAdmin(shortApp, pool, 1);
     const users = await Promise.all(
       Array.from({ length: 24 }, (_, i) => signupUser(shortApp, i, 'storm_'))
     );
-    const event = await createEvent(shortApp, users[0].token, 'Chaos Arena', 12);
+    const event = await createEvent(shortApp, admin.token, 'Chaos Arena', 12);
 
     // Wave 1: 24 concurrent holds of sizes 1..3
     const holdResponses = await Promise.all(
@@ -90,7 +93,7 @@ describe('Mixed concurrency chaos and lock isolation', () => {
 
     let rec = await request(shortApp)
       .get(`/events/${event.id}/reconcile`)
-      .set('Authorization', `Bearer ${users[0].token}`);
+      .set('Authorization', `Bearer ${admin.token}`);
     expect(rec.body.balanced).toBe(true);
     expect(rec.body.available).toBe(12 - rec.body.active_holds - rec.body.confirmed);
 
@@ -145,7 +148,7 @@ describe('Mixed concurrency chaos and lock isolation', () => {
 
     rec = await request(shortApp)
       .get(`/events/${event.id}/reconcile`)
-      .set('Authorization', `Bearer ${users[0].token}`);
+      .set('Authorization', `Bearer ${admin.token}`);
 
     expect(rec.status).toBe(200);
     expect(rec.body.active_holds).toBe(0);
@@ -170,7 +173,7 @@ describe('Mixed concurrency chaos and lock isolation', () => {
 
       const recAfter = await request(shortApp)
         .get(`/events/${event.id}/reconcile`)
-        .set('Authorization', `Bearer ${users[0].token}`);
+        .set('Authorization', `Bearer ${admin.token}`);
       expect(recAfter.body.balanced).toBe(true);
       expect(recAfter.body.available).toBe(12 - recAfter.body.confirmed - recAfter.body.active_holds);
     }
