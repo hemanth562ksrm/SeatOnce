@@ -301,7 +301,7 @@ function showActiveHold(hold) {
   }
 
   activeHoldCard.classList.remove('hidden');
-  holdSummaryEl.textContent = `You are holding ${hold.seats} seat${hold.seats === 1 ? '' : 's'}`;
+  holdSummaryEl.textContent = `You are holding ${hold.seats} seat${hold.seats === 1 ? '' : 's'} — confirm within 2 minutes before automatic release.`;
   holdSeatListEl.textContent =
     Array.isArray(hold.seat_ids) && hold.seat_ids.length > 0
       ? `Seats: ${hold.seat_ids.join(', ')}`

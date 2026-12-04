@@ -687,8 +687,8 @@ main.container {
 .card-hold-strip {
   padding: 12px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--primary);
-  background: var(--primary-soft);
+  border: 1px solid var(--seat-held-border);
+  background: var(--warning-soft);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -850,18 +850,21 @@ main.container {
   font-size: 18px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
-  background: var(--success-soft);
-  color: var(--success);
+  background: var(--seat-held-bg);
+  color: var(--seat-held-text);
+  border: 1px solid var(--seat-held-border);
 }
 
 .countdown-pill.warning {
-  background: var(--warning-soft);
-  color: var(--warning);
+  background: var(--seat-held-bg);
+  color: var(--seat-held-text);
+  border-color: var(--seat-held-border);
 }
 
 .countdown-pill.danger {
   background: var(--danger-soft);
   color: var(--danger);
+  border-color: var(--danger);
   animation: pulse-gentle 1.2s ease-in-out infinite;
 }
 
@@ -878,7 +881,8 @@ main.container {
 }
 
 .hold-panel-active {
-  border-color: var(--primary);
+  border-color: var(--seat-held-border);
+  background: var(--warning-soft);
   box-shadow: var(--shadow-md);
 }
 
@@ -1377,11 +1381,18 @@ main.container {
   box-shadow: var(--shadow-sm);
 }
 
-.seat-btn.seat-selected,
-.seat-btn.seat-held-by-me {
+.seat-btn.seat-selected {
   background: var(--seat-sel-bg);
   border-color: var(--seat-sel-border);
   color: var(--seat-sel-text);
+}
+
+.seat-btn.seat-held-by-me {
+  background: var(--seat-held-bg);
+  border-color: var(--seat-held-border);
+  color: var(--seat-held-text);
+  box-shadow: 0 0 0 2px var(--seat-held-border);
+  cursor: not-allowed;
 }
 
 .seat-btn.seat-booked {
