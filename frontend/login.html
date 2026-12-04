@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Log in — SeatOnce</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <section class="card auth-wrap">
+      <h1 class="page-title">Log in</h1>
+      <p class="page-subtitle">Access live events, holds, and your bookings.</p>
+
+      <div id="login-alert" class="form-alert hidden" role="alert" style="margin-top: 16px;"></div>
+
+      <form id="login-form" class="form-grid" style="margin-top: 24px;" novalidate>
+        <div class="field">
+          <label for="login-email">Email</label>
+          <input id="login-email" class="input" type="email" required autocomplete="email" placeholder="you@example.com" />
+          <div id="login-email-error" class="field-error hidden"></div>
+        </div>
+
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" class="input" type="password" required minlength="8" autocomplete="current-password" />
+          <span class="field-hint">Minimum 8 characters.</span>
+          <div id="login-password-error" class="field-error hidden"></div>
+        </div>
+
+        <button id="login-submit" type="submit" class="btn btn-primary">Log in</button>
+      </form>
+
+      <p class="small muted" style="margin-top: 16px;">
+        Need an account? <a href="/signup.html">Sign up</a>
+      </p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">SeatOnce</div>
+  </footer>
+
+  <script type="module" src="/js/login.js"></script>
+</body>
+</html>
