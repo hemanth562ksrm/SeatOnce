@@ -1,20 +1,52 @@
 (() => {
   const TOKEN_KEY = 'seatonce_token';
   const USER_KEY = 'seatonce_user';
+  const IDEM_KEY_STORE = 'seatonce_confirm_keys';
 
-  let token = localStorage.getItem(TOKEN_KEY) || '';
-  let currentUser = JSON.parse(localStorage.getItem(USER_KEY) || 'null');
+  // Store JWT in memory plus sessionStorage (never localStorage)
+  let token = sessionStorage.getItem(TOKEN_KEY) || '';
+  let currentUser = (() => {
+    try {
+      return JSON.parse(sessionStorage.getItem(USER_KEY) || 'null');
+    } catch {
+      return null;
+    }
+  })();
+
   let activeView = 'events';
   let activeHold = null;
-  let serverClockOffsetMs = 0; // serverTime - clientDateNow
+  let confirmedReceipt = null;
+  let serverClockOffsetMs = 0; // server_time - Date.now()
+  let hasLoadedEventsOnce = false;
+  let hasLoadedBookingsOnce = false;
 
-  // Persistent per-hold Idempotency-Key map so retries reuse the exact same UUID
-  const confirmIdempotencyKeys = new Map();
+  // Preserve typed hold seat values across 4s auto-refreshes
+  const seatDrafts = new Map();
+
+  // Generate Idempotency-Key on first Confirm click per hold and reuse on retry
+  const confirmKeys = new Map(
+    (() => {
+      try {
+        const raw = sessionStorage.getItem(IDEM_KEY_STORE);
+        return raw ? Object.entries(JSON.parse(raw)) : [];
+      } catch {
+        return [];
+      }
+    })()
+  );
 
   let refreshTimer = null;
   let countdownTimer = null;
 
   const $ = (id) => document.getElementById(id);
+
+  function saveConfirmKeys() {
+    try {
+      sessionStorage.setItem(IDEM_KEY_STORE, JSON.stringify(Object.fromEntries(confirmKeys)));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
 
   function generateUuid() {
     if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -27,11 +59,12 @@
     });
   }
 
-  function getIdempotencyKeyForHold(holdId) {
-    if (!confirmIdempotencyKeys.has(holdId)) {
-      confirmIdempotencyKeys.set(holdId, generateUuid());
+  function getOrCreateConfirmKey(holdId) {
+    if (!confirmKeys.has(holdId)) {
+      confirmKeys.set(holdId, generateUuid());
+      saveConfirmKeys();
     }
-    return confirmIdempotencyKeys.get(holdId);
+    return confirmKeys.get(holdId);
   }
 
   function syncServerClock(serverTimeIso) {
@@ -49,16 +82,56 @@
     return Math.max(0, Math.ceil((expMs - approxServerNow) / 1000));
   }
 
-  function showBanner(message, type = 'error') {
-    const el = $('banner');
-    el.textContent = message;
-    el.className = `banner ${type}`;
+  function showToast(message, type = 'error') {
+    const container = $('toast-container');
+    const toast = document.createElement('div');
+    toast.className = `toast toast-${type}`;
+    toast.setAttribute('role', type === 'error' ? 'alert' : 'status');
+
+    const text = document.createElement('span');
+    text.textContent = message;
+    toast.appendChild(text);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'toast-close';
+    closeBtn.setAttribute('aria-label', 'Dismiss notification');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => toast.remove());
+    toast.appendChild(closeBtn);
+
+    container.appendChild(toast);
+    setTimeout(() => {
+      if (toast.parentNode) toast.remove();
+    }, 6000);
   }
 
-  function clearBanner() {
-    const el = $('banner');
-    el.textContent = '';
-    el.className = 'banner hidden';
+  function friendlyErrorMessage(status, data, path) {
+    if (status === 401) {
+      if (path === '/auth/login') {
+        return (data && data.error) || 'Invalid email or password';
+      }
+      return 'Please log in again';
+    }
+    if (status === 409) {
+      if (data && data.code === 'EMAIL_EXISTS') {
+        return data.error || 'An account with this email already exists';
+      }
+      return 'Not enough seats left';
+    }
+    if (status === 410) {
+      return 'Your hold expired';
+    }
+    if (status === 422) {
+      return 'Idempotency key conflict';
+    }
+    if (status === 400) {
+      if (data && Array.isArray(data.details) && data.details.length > 0) {
+        return data.details.map((d) => (d.path ? `${d.path}: ${d.message}` : d.message)).join('; ');
+      }
+      return (data && data.error) || 'Invalid request';
+    }
+    return (data && data.error) || `Request failed (${status})`;
   }
 
   async function api(path, options = {}) {
@@ -73,24 +146,38 @@
     const res = await fetch(path, { ...options, headers });
     const data = await res.json().catch(() => ({}));
 
-    if (res.status === 401 && token) {
+    if (res.status === 401 && path !== '/auth/login') {
       logout();
-      throw new Error(data.error || 'Session expired. Please log in again.');
+      throw new Error('Please log in again');
     }
 
     if (!res.ok) {
-      const detail = data.details && data.details[0] ? ` (${data.details[0].path}: ${data.details[0].message})` : '';
-      throw new Error(`${res.status}: ${data.error || 'Request failed'}${detail}`);
+      throw new Error(friendlyErrorMessage(res.status, data, path));
     }
 
     return data;
   }
 
+  async function withPendingButton(btn, pendingText, fn) {
+    if (!btn) return fn();
+    const originalText = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = pendingText;
+    try {
+      return await fn();
+    } finally {
+      btn.textContent = originalText;
+      btn.disabled = false;
+    }
+  }
+
   function setSession(authData) {
     token = authData.token;
     currentUser = authData.user;
-    localStorage.setItem(TOKEN_KEY, token);
-    localStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+    sessionStorage.setItem(TOKEN_KEY, token);
+    sessionStorage.setItem(USER_KEY, JSON.stringify(currentUser));
+    hasLoadedEventsOnce = false;
+    hasLoadedBookingsOnce = false;
     renderApp();
   }
 
@@ -98,9 +185,14 @@
     token = '';
     currentUser = null;
     activeHold = null;
-    confirmIdempotencyKeys.clear();
-    localStorage.removeItem(TOKEN_KEY);
-    localStorage.removeItem(USER_KEY);
+    confirmedReceipt = null;
+    hasLoadedEventsOnce = false;
+    hasLoadedBookingsOnce = false;
+    seatDrafts.clear();
+    confirmKeys.clear();
+    sessionStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(USER_KEY);
+    sessionStorage.removeItem(IDEM_KEY_STORE);
     stopTimers();
     renderApp();
   }
@@ -136,11 +228,40 @@
     if (activeHold) {
       const sec = remainingSeconds(activeHold.expires_at);
       const ttlEl = $('active-hold-ttl');
-      ttlEl.textContent = sec > 0 ? `Expires in ${sec}s` : 'Expired';
+      const confirmBtn = $('active-hold-confirm-btn');
+      if (sec > 0) {
+        ttlEl.textContent = `Expires in ${sec}s`;
+        ttlEl.classList.remove('expired');
+        if (confirmBtn.textContent === 'Confirm Booking') {
+          confirmBtn.disabled = false;
+        }
+      } else {
+        ttlEl.textContent = 'Hold expired';
+        ttlEl.classList.add('expired');
+        confirmBtn.disabled = true;
+      }
     }
+
     document.querySelectorAll('[data-expires-at]').forEach((el) => {
       const sec = remainingSeconds(el.getAttribute('data-expires-at'));
-      el.textContent = sec > 0 ? `TTL: ${sec}s` : 'Expired';
+      const holdId = el.getAttribute('data-hold-id');
+      const confirmBtn = holdId
+        ? document.querySelector(`[data-confirm-hold-id="${holdId}"]`)
+        : null;
+
+      if (sec > 0) {
+        el.textContent = `Expires in ${sec}s`;
+        el.classList.remove('expired');
+        if (confirmBtn && confirmBtn.textContent === 'Confirm') {
+          confirmBtn.disabled = false;
+        }
+      } else {
+        el.textContent = 'Hold expired';
+        el.classList.add('expired');
+        if (confirmBtn) {
+          confirmBtn.disabled = true;
+        }
+      }
     });
   }
 
@@ -151,120 +272,230 @@
       return;
     }
     card.classList.remove('hidden');
-    $('active-hold-info').textContent = `Hold ${activeHold.id} — ${activeHold.seats} seat(s) on event ${activeHold.event_id}`;
-    $('active-hold-key').textContent = `Idempotency-Key: ${getIdempotencyKeyForHold(activeHold.id)}`;
+    const eventLabel = activeHold.event_name ? `"${activeHold.event_name}"` : activeHold.event_id;
+    $('active-hold-info').textContent = `${activeHold.seats} seat(s) held on ${eventLabel} (Hold ID: ${activeHold.id})`;
+
+    const existingKey = confirmKeys.get(activeHold.id);
+    $('active-hold-key').textContent = existingKey
+      ? `Idempotency-Key: ${existingKey}`
+      : 'Idempotency-Key will be generated when you click Confirm Booking.';
     updateCountdowns();
   }
 
-  function renderEvents(events) {
-    const list = $('events-list');
-    list.textContent = '';
-
-    if (!events.length) {
-      const empty = document.createElement('p');
-      empty.className = 'muted';
-      empty.textContent = 'No events yet. Create one above.';
-      list.appendChild(empty);
+  function renderBookingReceipt() {
+    const card = $('booking-receipt-card');
+    if (!confirmedReceipt) {
+      card.classList.add('hidden');
       return;
     }
+    card.classList.remove('hidden');
+    $('booking-receipt-ref').textContent = `Booking Reference: ${confirmedReceipt.id}`;
+    $('booking-receipt-meta').textContent = `${confirmedReceipt.seats} seat(s) confirmed • Idempotency-Key: ${confirmedReceipt.idempotencyKey}`;
+  }
 
-    for (const ev of events) {
-      syncServerClock(ev.server_time);
+  function createStatBox(label, value, fieldName) {
+    const box = document.createElement('div');
+    box.className = 'stat-item';
 
-      const card = document.createElement('div');
-      card.className = 'card';
+    const lbl = document.createElement('span');
+    lbl.className = 'stat-label';
+    lbl.textContent = label;
 
-      const header = document.createElement('div');
-      header.className = 'card-header';
+    const val = document.createElement('span');
+    val.className = 'stat-value';
+    val.setAttribute('data-stat', fieldName);
+    val.textContent = String(value);
 
-      const title = document.createElement('h2');
-      title.textContent = ev.name;
-      header.appendChild(title);
+    box.appendChild(lbl);
+    box.appendChild(val);
+    return box;
+  }
 
-      const recBtn = document.createElement('button');
-      recBtn.type = 'button';
-      recBtn.className = 'btn btn-outline';
-      recBtn.textContent = 'Reconcile';
-      recBtn.addEventListener('click', async () => {
-        try {
-          const rec = await api(`/events/${ev.id}/reconcile`);
-          showBanner(
-            `Reconcile "${rec.name}": capacity=${rec.capacity}, confirmed=${rec.confirmed}, active_holds=${rec.active_holds}, available=${rec.available}, balanced=${rec.balanced}`,
-            rec.balanced ? 'success' : 'error'
-          );
-        } catch (err) {
-          showBanner(err.message, 'error');
-        }
-      });
-      header.appendChild(recBtn);
-      card.appendChild(header);
+  function buildEventCard(ev) {
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.setAttribute('data-event-id', ev.id);
 
-      const stats = document.createElement('div');
-      stats.className = 'stats';
-      [
-        `Available: ${ev.available}`,
-        `Capacity: ${ev.capacity}`,
-        `Active Holds: ${ev.active_holds}`,
-        `Confirmed: ${ev.confirmed}`,
-      ].forEach((txt) => {
-        const span = document.createElement('span');
-        span.textContent = txt;
-        stats.appendChild(span);
-      });
-      card.appendChild(stats);
+    const header = document.createElement('div');
+    header.className = 'card-header';
 
-      const holdForm = document.createElement('form');
-      holdForm.className = 'actions';
+    const title = document.createElement('h2');
+    title.setAttribute('data-event-name', 'true');
+    title.textContent = ev.name;
+    header.appendChild(title);
 
-      const seatInput = document.createElement('input');
-      seatInput.type = 'number';
-      seatInput.min = '1';
-      seatInput.max = String(ev.capacity);
-      seatInput.value = '1';
-      seatInput.style.width = '90px';
-      seatInput.required = true;
+    const balancePill = document.createElement('span');
+    balancePill.className = 'balance-pill balance-ok';
+    balancePill.setAttribute('data-reconcile-for', ev.id);
+    balancePill.textContent = 'Checking balance...';
+    header.appendChild(balancePill);
+    card.appendChild(header);
 
-      const holdBtn = document.createElement('button');
-      holdBtn.type = 'submit';
-      holdBtn.className = 'btn btn-primary';
-      holdBtn.textContent = 'Hold Seats';
-      holdBtn.disabled = ev.available <= 0;
+    const stats = document.createElement('div');
+    stats.className = 'stats';
+    stats.appendChild(createStatBox('Capacity', ev.capacity, 'capacity'));
+    stats.appendChild(createStatBox('Held', ev.active_holds, 'active_holds'));
+    stats.appendChild(createStatBox('Confirmed', ev.confirmed, 'confirmed'));
+    stats.appendChild(createStatBox('Available', ev.available, 'available'));
+    card.appendChild(stats);
 
-      holdForm.appendChild(seatInput);
-      holdForm.appendChild(holdBtn);
+    const soldOutNote = document.createElement('p');
+    soldOutNote.className = 'sold-out-note hidden';
+    soldOutNote.setAttribute('data-sold-out', 'true');
+    soldOutNote.textContent = 'Sold out — no seats currently available.';
+    card.appendChild(soldOutNote);
 
-      holdForm.addEventListener('submit', async (e) => {
-        e.preventDefault();
-        clearBanner();
-        try {
-          const seats = Number(seatInput.value);
+    const holdForm = document.createElement('form');
+    holdForm.className = 'actions';
+
+    const inputId = `seats-${ev.id}`;
+    const seatLabel = document.createElement('label');
+    seatLabel.className = 'seat-label';
+    seatLabel.setAttribute('for', inputId);
+    seatLabel.textContent = 'Seats (1–10)';
+
+    const seatInput = document.createElement('input');
+    seatInput.id = inputId;
+    seatInput.className = 'seat-input';
+    seatInput.type = 'number';
+    seatInput.min = '1';
+    seatInput.max = '10';
+    seatInput.required = true;
+    seatInput.value = seatDrafts.get(ev.id) || '1';
+    seatInput.addEventListener('input', () => {
+      seatDrafts.set(ev.id, seatInput.value);
+    });
+    seatLabel.appendChild(seatInput);
+
+    const holdBtn = document.createElement('button');
+    holdBtn.type = 'submit';
+    holdBtn.className = 'btn btn-primary';
+    holdBtn.setAttribute('data-hold-btn', 'true');
+    holdBtn.textContent = 'Hold Seats';
+
+    holdForm.appendChild(seatLabel);
+    holdForm.appendChild(holdBtn);
+
+    holdForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const seats = Number(seatInput.value);
+      if (!Number.isInteger(seats) || seats < 1 || seats > 10) {
+        showToast('Seats must be an integer between 1 and 10.', 'error');
+        return;
+      }
+
+      try {
+        await withPendingButton(holdBtn, 'Holding...', async () => {
           const hold = await api(`/events/${ev.id}/hold`, {
             method: 'POST',
             body: JSON.stringify({ seats }),
           });
           syncServerClock(hold.server_time);
-          activeHold = hold;
-          getIdempotencyKeyForHold(hold.id);
+          activeHold = { ...hold, event_name: ev.name };
           renderActiveHold();
-          showBanner(`Held ${hold.seats} seat(s) for ${hold.ttl_seconds}s.`, 'success');
+          showToast(`Held ${hold.seats} seat(s) for ${hold.ttl_seconds}s.`, 'success');
           await loadEvents({ silent: true });
-        } catch (err) {
-          showBanner(err.message, 'error');
-        }
-      });
+        });
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    });
 
-      card.appendChild(holdForm);
-      list.appendChild(card);
+    card.appendChild(holdForm);
+    updateEventCardAvailability(card, ev);
+    return card;
+  }
+
+  function updateEventCardAvailability(card, ev) {
+    card.querySelector('[data-event-name]').textContent = ev.name;
+    card.querySelector('[data-stat="capacity"]').textContent = String(ev.capacity);
+    card.querySelector('[data-stat="active_holds"]').textContent = String(ev.active_holds);
+    card.querySelector('[data-stat="confirmed"]').textContent = String(ev.confirmed);
+    card.querySelector('[data-stat="available"]').textContent = String(ev.available);
+
+    const soldOut = ev.available <= 0;
+    const soldOutEl = card.querySelector('[data-sold-out]');
+    const holdBtn = card.querySelector('[data-hold-btn]');
+    soldOutEl.classList.toggle('hidden', !soldOut);
+    if (holdBtn.textContent === 'Hold Seats') {
+      holdBtn.disabled = soldOut;
     }
+  }
+
+  async function refreshReconcileBadges(events) {
+    await Promise.all(
+      events.map(async (ev) => {
+        const pill = document.querySelector(`[data-reconcile-for="${ev.id}"]`);
+        if (!pill) return;
+        try {
+          const rec = await api(`/events/${ev.id}/reconcile`);
+          if (rec.balanced) {
+            pill.className = 'balance-pill balance-ok';
+            pill.textContent = `Books balanced (${rec.capacity} = ${rec.confirmed} + ${rec.active_holds} + ${rec.available})`;
+          } else {
+            pill.className = 'balance-pill balance-err';
+            pill.textContent = 'Books unbalanced';
+          }
+        } catch {
+          // Leave existing pill if silent check failed
+        }
+      })
+    );
+  }
+
+  function renderEvents(events) {
+    const list = $('events-list');
+    const prevScrollY = window.scrollY;
+
+    if (!events.length) {
+      list.textContent = '';
+      const empty = document.createElement('div');
+      empty.className = 'card muted';
+      empty.textContent = 'No events yet. Create one above to start booking.';
+      list.appendChild(empty);
+      return;
+    }
+
+    // Remove loading/empty placeholder if present
+    Array.from(list.children).forEach((child) => {
+      if (!child.hasAttribute('data-event-id')) {
+        child.remove();
+      }
+    });
+
+    const incomingIds = new Set(events.map((e) => e.id));
+    Array.from(list.querySelectorAll('[data-event-id]')).forEach((el) => {
+      if (!incomingIds.has(el.getAttribute('data-event-id'))) {
+        el.remove();
+      }
+    });
+
+    events.forEach((ev, idx) => {
+      syncServerClock(ev.server_time);
+      let card = list.querySelector(`[data-event-id="${ev.id}"]`);
+      if (card) {
+        updateEventCardAvailability(card, ev);
+      } else {
+        card = buildEventCard(ev);
+      }
+      const currentAtIdx = list.children[idx];
+      if (currentAtIdx !== card) {
+        list.insertBefore(card, currentAtIdx || null);
+      }
+    });
+
+    window.scrollTo(0, prevScrollY);
+    refreshReconcileBadges(events);
   }
 
   function renderBookings(reservations) {
     const list = $('bookings-list');
+    const prevScrollY = window.scrollY;
     list.textContent = '';
 
     if (!reservations.length) {
-      const empty = document.createElement('p');
-      empty.className = 'muted';
+      const empty = document.createElement('div');
+      empty.className = 'card muted';
       empty.textContent = 'You have no holds or bookings yet.';
       list.appendChild(empty);
       return;
@@ -291,14 +522,17 @@
 
       const meta = document.createElement('p');
       meta.className = 'mono small muted';
-      meta.textContent = `ID: ${r.id}`;
+      meta.textContent = `${r.status === 'confirmed' ? 'Booking Ref' : 'Reservation ID'}: ${r.id}`;
       card.appendChild(meta);
 
       if (r.status === 'held') {
         const ttl = document.createElement('p');
         ttl.className = 'ttl-badge';
         ttl.setAttribute('data-expires-at', r.expires_at);
-        ttl.textContent = `TTL: ${remainingSeconds(r.expires_at)}s`;
+        ttl.setAttribute('data-hold-id', r.id);
+        const sec = remainingSeconds(r.expires_at);
+        ttl.textContent = sec > 0 ? `Expires in ${sec}s` : 'Hold expired';
+        if (sec <= 0) ttl.classList.add('expired');
         card.appendChild(ttl);
       }
 
@@ -309,23 +543,30 @@
         const confirmBtn = document.createElement('button');
         confirmBtn.type = 'button';
         confirmBtn.className = 'btn btn-primary';
+        confirmBtn.setAttribute('data-confirm-hold-id', r.id);
         confirmBtn.textContent = 'Confirm';
+        confirmBtn.disabled = remainingSeconds(r.expires_at) <= 0;
+
         confirmBtn.addEventListener('click', async () => {
-          clearBanner();
+          const key = getOrCreateConfirmKey(r.id);
           try {
-            const key = getIdempotencyKeyForHold(r.id);
-            const confirmed = await api(`/holds/${r.id}/confirm`, {
-              method: 'POST',
-              headers: { 'Idempotency-Key': key },
+            await withPendingButton(confirmBtn, 'Confirming...', async () => {
+              const confirmed = await api(`/holds/${r.id}/confirm`, {
+                method: 'POST',
+                headers: { 'Idempotency-Key': key },
+              });
+              if (activeHold && activeHold.id === r.id) {
+                activeHold = null;
+                renderActiveHold();
+              }
+              confirmedReceipt = { ...confirmed, idempotencyKey: key };
+              renderBookingReceipt();
+              showToast(`Booking confirmed! Ref: ${confirmed.id}`, 'success');
+              await loadBookings({ silent: true });
             });
-            if (activeHold && activeHold.id === r.id) {
-              activeHold = null;
-              renderActiveHold();
-            }
-            showBanner(`Confirmed booking ${confirmed.id} (Idempotency-Key: ${key}).`, 'success');
-            await loadBookings({ silent: true });
           } catch (err) {
-            showBanner(err.message, 'error');
+            showToast(err.message, 'error');
+            await loadBookings({ silent: true });
           }
         });
         actions.appendChild(confirmBtn);
@@ -337,17 +578,23 @@
         cancelBtn.className = 'btn btn-danger';
         cancelBtn.textContent = 'Cancel';
         cancelBtn.addEventListener('click', async () => {
-          clearBanner();
+          const ok = window.confirm(
+            `Are you sure you want to cancel ${r.seats} seat(s) for "${r.event_name}"?`
+          );
+          if (!ok) return;
+
           try {
-            const updated = await api(`/reservations/${r.id}/cancel`, { method: 'POST' });
-            if (activeHold && activeHold.id === r.id) {
-              activeHold = null;
-              renderActiveHold();
-            }
-            showBanner(`Reservation ${updated.id} status is now "${updated.status}".`, 'success');
-            await loadBookings({ silent: true });
+            await withPendingButton(cancelBtn, 'Cancelling...', async () => {
+              const updated = await api(`/reservations/${r.id}/cancel`, { method: 'POST' });
+              if (activeHold && activeHold.id === r.id) {
+                activeHold = null;
+                renderActiveHold();
+              }
+              showToast(`Reservation status is now "${updated.status}".`, 'success');
+              await loadBookings({ silent: true });
+            });
           } catch (err) {
-            showBanner(err.message, 'error');
+            showToast(err.message, 'error');
           }
         });
         actions.appendChild(cancelBtn);
@@ -356,23 +603,45 @@
       card.appendChild(actions);
       list.appendChild(card);
     }
+
+    window.scrollTo(0, prevScrollY);
   }
 
   async function loadEvents({ silent = false } = {}) {
+    const list = $('events-list');
+    if (!hasLoadedEventsOnce && !silent) {
+      list.textContent = '';
+      const loading = document.createElement('div');
+      loading.className = 'card muted';
+      loading.textContent = 'Loading events...';
+      list.appendChild(loading);
+    }
+
     try {
       const data = await api('/events');
+      hasLoadedEventsOnce = true;
       renderEvents(data.events || []);
     } catch (err) {
-      if (!silent) showBanner(err.message, 'error');
+      if (!silent) showToast(err.message, 'error');
     }
   }
 
   async function loadBookings({ silent = false } = {}) {
+    const list = $('bookings-list');
+    if (!hasLoadedBookingsOnce && !silent) {
+      list.textContent = '';
+      const loading = document.createElement('div');
+      loading.className = 'card muted';
+      loading.textContent = 'Loading bookings...';
+      list.appendChild(loading);
+    }
+
     try {
       const data = await api('/me/reservations');
+      hasLoadedBookingsOnce = true;
       renderBookings(data.reservations || []);
     } catch (err) {
-      if (!silent) showBanner(err.message, 'error');
+      if (!silent) showToast(err.message, 'error');
     }
   }
 
@@ -403,103 +672,137 @@
 
     $('user-email').textContent = currentUser.email;
     renderActiveHold();
+    renderBookingReceipt();
     startTimers();
     switchView(activeView);
   }
 
-  // Event listeners
+  // Auth form handlers
   $('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    clearBanner();
+    const btn = $('login-submit');
     try {
-      const data = await api('/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({
-          email: $('login-email').value,
-          password: $('login-password').value,
-        }),
+      await withPendingButton(btn, 'Logging in...', async () => {
+        const data = await api('/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: $('login-email').value,
+            password: $('login-password').value,
+          }),
+        });
+        $('login-password').value = '';
+        setSession(data);
+        showToast('Logged in successfully.', 'success');
       });
-      setSession(data);
     } catch (err) {
-      showBanner(err.message, 'error');
+      showToast(err.message, 'error');
     }
   });
 
   $('signup-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    clearBanner();
+    const btn = $('signup-submit');
     try {
-      const data = await api('/auth/signup', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: $('signup-name').value,
-          email: $('signup-email').value,
-          password: $('signup-password').value,
-        }),
+      await withPendingButton(btn, 'Creating account...', async () => {
+        const data = await api('/auth/signup', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: $('signup-name').value,
+            email: $('signup-email').value,
+            password: $('signup-password').value,
+          }),
+        });
+        $('signup-password').value = '';
+        setSession(data);
+        showToast('Account created and logged in.', 'success');
       });
-      setSession(data);
     } catch (err) {
-      showBanner(err.message, 'error');
+      showToast(err.message, 'error');
     }
   });
 
   $('create-event-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    clearBanner();
+    const btn = $('create-event-submit');
     try {
-      const name = $('event-name').value;
-      const capacity = Number($('event-capacity').value);
-      const created = await api('/events', {
-        method: 'POST',
-        body: JSON.stringify({ name, capacity }),
+      await withPendingButton(btn, 'Creating...', async () => {
+        const name = $('event-name').value;
+        const capacity = Number($('event-capacity').value);
+        const created = await api('/events', {
+          method: 'POST',
+          body: JSON.stringify({ name, capacity }),
+        });
+        $('event-name').value = '';
+        showToast(`Created "${created.name}" (${created.capacity} seats).`, 'success');
+        await loadEvents();
       });
-      $('event-name').value = '';
-      showBanner(`Created event "${created.name}" with ${created.capacity} seats.`, 'success');
-      await loadEvents();
     } catch (err) {
-      showBanner(err.message, 'error');
+      showToast(err.message, 'error');
     }
   });
 
   $('active-hold-confirm-btn').addEventListener('click', async () => {
     if (!activeHold) return;
-    clearBanner();
+    const btn = $('active-hold-confirm-btn');
+    const hold = activeHold;
+    const key = getOrCreateConfirmKey(hold.id);
+    $('active-hold-key').textContent = `Idempotency-Key: ${key}`;
+
     try {
-      const key = getIdempotencyKeyForHold(activeHold.id);
-      const confirmed = await api(`/holds/${activeHold.id}/confirm`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': key },
+      await withPendingButton(btn, 'Confirming...', async () => {
+        const confirmed = await api(`/holds/${hold.id}/confirm`, {
+          method: 'POST',
+          headers: { 'Idempotency-Key': key },
+        });
+        activeHold = null;
+        renderActiveHold();
+        confirmedReceipt = { ...confirmed, idempotencyKey: key };
+        renderBookingReceipt();
+        showToast(`Booking confirmed! Ref: ${confirmed.id}`, 'success');
+        await loadEvents({ silent: true });
       });
-      activeHold = null;
-      renderActiveHold();
-      showBanner(`Booking confirmed (${confirmed.id}).`, 'success');
-      await loadEvents({ silent: true });
     } catch (err) {
-      showBanner(err.message, 'error');
+      showToast(err.message, 'error');
+      updateCountdowns();
     }
   });
 
   $('active-hold-cancel-btn').addEventListener('click', async () => {
     if (!activeHold) return;
-    clearBanner();
+    const ok = window.confirm('Are you sure you want to cancel this hold?');
+    if (!ok) return;
+
+    const btn = $('active-hold-cancel-btn');
+    const hold = activeHold;
     try {
-      const updated = await api(`/reservations/${activeHold.id}/cancel`, { method: 'POST' });
-      activeHold = null;
-      renderActiveHold();
-      showBanner(`Hold ${updated.id} status is now "${updated.status}".`, 'success');
-      await loadEvents({ silent: true });
+      await withPendingButton(btn, 'Cancelling...', async () => {
+        const updated = await api(`/reservations/${hold.id}/cancel`, { method: 'POST' });
+        activeHold = null;
+        renderActiveHold();
+        showToast(`Hold status is now "${updated.status}".`, 'success');
+        await loadEvents({ silent: true });
+      });
     } catch (err) {
-      showBanner(err.message, 'error');
+      showToast(err.message, 'error');
     }
+  });
+
+  $('dismiss-receipt-btn').addEventListener('click', () => {
+    confirmedReceipt = null;
+    renderBookingReceipt();
   });
 
   $('nav-events').addEventListener('click', () => switchView('events'));
   $('nav-bookings').addEventListener('click', () => switchView('bookings'));
-  $('refresh-events-btn').addEventListener('click', () => loadEvents());
-  $('refresh-bookings-btn').addEventListener('click', () => loadBookings());
+  $('refresh-events-btn').addEventListener('click', async () => {
+    await withPendingButton($('refresh-events-btn'), 'Refreshing...', () => loadEvents());
+  });
+  $('refresh-bookings-btn').addEventListener('click', async () => {
+    await withPendingButton($('refresh-bookings-btn'), 'Refreshing...', () => loadBookings());
+  });
   $('logout-btn').addEventListener('click', () => {
-    clearBanner();
     logout();
+    showToast('Logged out.', 'success');
   });
 
   renderApp();
