@@ -8,6 +8,7 @@
     "migrate": "npm --prefix backend run migrate",
     "test": "npm --prefix backend test",
     "verify": "npm --prefix backend run verify",
+    "seed": "npm --prefix backend run seed",
     "loadtest": "npm --prefix backend run loadtest"
   }
 }

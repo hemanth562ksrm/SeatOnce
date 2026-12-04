@@ -1,7 +1,7 @@
 {
   "name": "seatonce",
   "version": "1.0.0",
-  "description": "SeatOnce (SeatWise spec) - Concurrency-safe limited-capacity event booking backend",
+  "description": "SeatOnce - Concurrency-safe limited-capacity event booking backend",
   "main": "src/server.js",
   "engines": {
     "node": ">=20.0.0"
@@ -11,6 +11,7 @@
     "migrate": "node -e \"require('dotenv').config(); const { createPool } = require('./src/db'); const { migrate } = require('./src/migrate'); const pool = createPool(); migrate(pool).then(() => { console.log('Migrations applied'); return pool.end(); }).catch((e) => { console.error(e); process.exit(1); });\"",
     "test": "jest --runInBand",
     "verify": "node scripts/verify.js",
+    "seed": "node scripts/seed.js",
     "loadtest": "node scripts/loadtest.js"
   },
   "dependencies": {
