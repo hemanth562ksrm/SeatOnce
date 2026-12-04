@@ -2,18 +2,34 @@ const express = require('express');
 const { z } = require('zod');
 const { queryEventsAvailability, getEventAvailability } = require('../services/eventQueries');
 const { createHold } = require('../services/holdService');
+const {
+  updateEventForOrganiser,
+  deleteEventForOrganiser,
+} = require('../services/adminService');
+const { requireRole } = require('../middleware/auth');
 const { AppError } = require('../middleware/errorHandler');
 
 const uuidSchema = z.string().uuid('Invalid event ID');
 
+const eventNameSchema = z
+  .string()
+  .trim()
+  .min(3, 'Event name must be at least 3 characters')
+  .max(100, 'Event name must be at most 100 characters');
+
 const createEventSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(3, 'Event name must be at least 3 characters')
-    .max(100, 'Event name must be at most 100 characters'),
+  name: eventNameSchema,
   capacity: z.number().int().min(1).max(100000),
 });
+
+const updateEventSchema = z
+  .object({
+    name: eventNameSchema.optional(),
+    capacity: z.number().int().min(1).max(100000).optional(),
+  })
+  .refine((data) => data.name !== undefined || data.capacity !== undefined, {
+    message: 'Provide at least name or capacity to update',
+  });
 
 function createEventsRouter(pool, config) {
   const router = express.Router();
@@ -22,7 +38,8 @@ function createEventsRouter(pool, config) {
     seats: z.number().int().min(1).max(config.maxPerHold),
   });
 
-  router.post('/events', async (req, res, next) => {
+  // ADMIN only: create event (organiser_id comes strictly from JWT req.user.id)
+  router.post('/events', requireRole('ADMIN'), async (req, res, next) => {
     try {
       const { name, capacity } = createEventSchema.parse(req.body);
       const result = await pool.query(
@@ -39,6 +56,38 @@ function createEventsRouter(pool, config) {
         seats_in_use: 0,
         available: event.capacity,
       });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // ADMIN + organizer only: update event name or capacity
+  router.patch('/events/:id', requireRole('ADMIN'), async (req, res, next) => {
+    try {
+      const eventId = uuidSchema.parse(req.params.id);
+      const { name, capacity } = updateEventSchema.parse(req.body);
+
+      const updated = await updateEventForOrganiser(pool, {
+        eventId,
+        organiserId: req.user.id,
+        name,
+        capacity,
+      });
+      return res.status(200).json(updated);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  // ADMIN + organizer only: delete event if it has no reservations
+  router.delete('/events/:id', requireRole('ADMIN'), async (req, res, next) => {
+    try {
+      const eventId = uuidSchema.parse(req.params.id);
+      const result = await deleteEventForOrganiser(pool, {
+        eventId,
+        organiserId: req.user.id,
+      });
+      return res.status(200).json(result);
     } catch (err) {
       return next(err);
     }
@@ -84,12 +133,16 @@ function createEventsRouter(pool, config) {
     }
   });
 
-  router.get('/events/:id/reconcile', async (req, res, next) => {
+  // ADMIN + organizer only: reconcile report for an event they organize
+  router.get('/events/:id/reconcile', requireRole('ADMIN'), async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
       const event = await getEventAvailability(pool, eventId);
       if (!event) {
         throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
+      if (event.organiser_id !== req.user.id) {
+        throw new AppError(403, 'FORBIDDEN', 'You can only reconcile events you organize');
       }
 
       const balanced =

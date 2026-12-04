@@ -3,11 +3,20 @@ const express = require('express');
 const { createHealthRouter } = require('./routes/health');
 const { createAuthRouter } = require('./routes/auth');
 const { createEventsRouter } = require('./routes/events');
+const { createAdminRouter } = require('./routes/admin');
 const { createReservationsRouter } = require('./routes/reservations');
 const { requireAuth } = require('./middleware/auth');
 const { errorHandler } = require('./middleware/errorHandler');
 
-const API_PREFIXES = ['/health', '/auth', '/events', '/holds', '/reservations', '/me'];
+const API_PREFIXES = [
+  '/health',
+  '/auth',
+  '/admin/events',
+  '/events',
+  '/holds',
+  '/reservations',
+  '/me',
+];
 
 function isApiPath(reqPath) {
   return API_PREFIXES.some(
@@ -43,6 +52,7 @@ function createApp({ pool, config }) {
     return next();
   });
   protectedApi.use(requireAuth(config.jwtSecret));
+  protectedApi.use(createAdminRouter(pool));
   protectedApi.use(createEventsRouter(pool, config));
   protectedApi.use(createReservationsRouter(pool));
   app.use(protectedApi);
