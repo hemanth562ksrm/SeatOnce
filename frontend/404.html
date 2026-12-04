@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>404 — Page Not Found | SeatOnce</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <header id="navbar"></header>
+
+  <main class="container">
+    <section class="card error-page">
+      <p class="error-code">404</p>
+      <h1 class="page-title">Page not found</h1>
+      <p class="page-subtitle">The page you are looking for does not exist or has moved.</p>
+      <div style="margin-top: 24px;">
+        <a href="/events.html" class="btn btn-primary">Back to Events</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">SeatOnce</div>
+  </footer>
+
+  <script type="module">
+    import { renderNavbar } from '/js/auth.js';
+    renderNavbar('404');
+  </script>
+</body>
+</html>
