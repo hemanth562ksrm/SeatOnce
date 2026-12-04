@@ -7,7 +7,11 @@ const { AppError } = require('../middleware/errorHandler');
 const uuidSchema = z.string().uuid('Invalid event ID');
 
 const createEventSchema = z.object({
-  name: z.string().trim().min(1, 'Event name is required').max(200),
+  name: z
+    .string()
+    .trim()
+    .min(3, 'Event name must be at least 3 characters')
+    .max(100, 'Event name must be at most 100 characters'),
   capacity: z.number().int().min(1).max(100000),
 });
 

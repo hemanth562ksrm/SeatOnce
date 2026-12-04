@@ -26,7 +26,8 @@
       <form id="create-event-form" class="form-grid" style="margin-top: 24px;" novalidate>
         <div class="field">
           <label for="event-name">Event name</label>
-          <input id="event-name" class="input" type="text" required maxlength="200" placeholder="Midnight Express Bus / Jazz Workshop" />
+          <input id="event-name" class="input" type="text" required minlength="3" maxlength="100" placeholder="Midnight Express Bus / Jazz Workshop" />
+          <span class="field-hint">3 to 100 characters.</span>
           <div id="event-name-error" class="field-error hidden"></div>
         </div>
 

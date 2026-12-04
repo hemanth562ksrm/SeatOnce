@@ -54,9 +54,9 @@ form.addEventListener('submit', async (e) => {
   const rawCap = capacityInput.value.trim();
   const capacity = Number(rawCap);
   const capValid = rawCap !== '' && Number.isInteger(capacity) && capacity >= 1 && capacity <= 100000;
-  const nameValid = name.length >= 1 && name.length <= 200;
+  const nameValid = name.length >= 3 && name.length <= 100;
 
-  setFieldError(nameInput, nameError, nameValid ? '' : 'Enter an event name (1–200 characters).');
+  setFieldError(nameInput, nameError, nameValid ? '' : 'Event name must be between 3 and 100 characters.');
   setFieldError(
     capacityInput,
     capacityError,

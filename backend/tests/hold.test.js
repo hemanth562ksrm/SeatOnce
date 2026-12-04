@@ -24,8 +24,16 @@ describe('Events and concurrent seat holds', () => {
     await resetDb(pool);
   });
 
-  test('Validation rejects invalid capacities and invalid seat counts', async () => {
+  test('Validation rejects invalid capacities, invalid event names, and invalid seat counts', async () => {
     const { token } = await signupUser(app, 1);
+
+    for (const badName of ['', '  ', 'T', 'AB', 'x'.repeat(101)]) {
+      const res = await request(app)
+        .post('/events')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ name: badName, capacity: 10 });
+      expect(res.status).toBe(400);
+    }
 
     for (const badCap of [0, -5, 1.5, '10', null, 100001, 999999999]) {
       const res = await request(app)
