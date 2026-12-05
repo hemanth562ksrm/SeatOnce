@@ -56,7 +56,7 @@ function createApp({ pool, config }) {
   // Protected API routes mounted on both / and /api
   const buildProtectedSubRouter = ({ includeCalendar = false } = {}) => {
     const r = express.Router();
-    r.use(requireAuth(config.jwtSecret));
+    r.use(requireAuth(config.jwtSecret, pool));
     r.use(createAdminRouter(pool));
     r.use(createEventsRouter(pool, config));
     r.use(createReservationsRouter(pool));

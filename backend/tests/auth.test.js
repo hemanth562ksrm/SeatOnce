@@ -92,4 +92,21 @@ describe('Auth and health endpoints', () => {
       .set('Authorization', 'Bearer not.a.jwt');
     expect(badToken.status).toBe(401);
   });
+
+  test('Valid JWT for a deleted or missing DB user returns 401 instead of 500 on hold', async () => {
+    const signup = await request(app).post('/auth/signup').send({
+      email: 'ghost@example.com',
+      password: 'Password123',
+      name: 'Ghost',
+    });
+    expect(signup.status).toBe(201);
+
+    await pool.query('DELETE FROM users WHERE id = $1', [signup.body.user.id]);
+
+    const res = await request(app)
+      .post('/api/events/00000000-0000-0000-0000-000000000001/holds')
+      .set('Authorization', `Bearer ${signup.body.token}`)
+      .send({ seat_ids: ['A1'] });
+    expect(res.status).toBe(401);
+  });
 });

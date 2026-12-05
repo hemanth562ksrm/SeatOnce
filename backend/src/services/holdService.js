@@ -119,21 +119,29 @@ async function createHold(pool, { eventId, userId, seats, seatIds = null, ttlSec
     const reservationId = crypto.randomUUID();
     const bookingCode = `SO-${reservationId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 
-    const insertRes = await client.query(
-      `INSERT INTO reservations (id, event_id, user_id, seats, status, expires_at, created_at, total_amount_cents, booking_code)
-       VALUES ($1, $2, $3, $4, 'held', $5::timestamptz + make_interval(secs => $6), $5::timestamptz, $7, $8)
-       RETURNING id, event_id, user_id, seats, status, expires_at, created_at, total_amount_cents, booking_code, $5::timestamptz AS server_time`,
-      [
-        reservationId,
-        eventId,
-        userId,
-        allocatedSeats.length,
-        nowTs,
-        ttlSeconds,
-        totalAmountCents,
-        bookingCode,
-      ]
-    );
+    let insertRes;
+    try {
+      insertRes = await client.query(
+        `INSERT INTO reservations (id, event_id, user_id, seats, status, expires_at, created_at, total_amount_cents, booking_code)
+         VALUES ($1, $2, $3, $4, 'held', $5::timestamptz + make_interval(secs => $6), $5::timestamptz, $7, $8)
+         RETURNING id, event_id, user_id, seats, status, expires_at, created_at, total_amount_cents, booking_code, $5::timestamptz AS server_time`,
+        [
+          reservationId,
+          eventId,
+          userId,
+          allocatedSeats.length,
+          nowTs,
+          ttlSeconds,
+          totalAmountCents,
+          bookingCode,
+        ]
+      );
+    } catch (err) {
+      if (err && err.code === '23503' && err.constraint === 'reservations_user_id_fkey') {
+        throw new AppError(401, 'UNAUTHORIZED', 'Session is no longer valid — please log in again');
+      }
+      throw err;
+    }
 
     const row = insertRes.rows[0];
 
