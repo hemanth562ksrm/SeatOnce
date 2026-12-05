@@ -344,6 +344,22 @@ describe('Forgot Password and Reset Password Flow', () => {
     expect(unknownRes.body.code).toBe('SMTP_NOT_CONFIGURED');
   });
 
+  test('remote SMTP_HOST without SMTP_USER/SMTP_PASS safely reports 503 SMTP_NOT_CONFIGURED instead of attempting unauthenticated send', async () => {
+    const { app } = buildTestApp(pool, {
+      SMTP_HOST: 'smtp.gmail.com',
+      SMTP_PORT: '587',
+      SMTP_USER: '',
+      SMTP_PASS: '',
+    });
+    const signup = await signupUser(app, 11, 'halfsmtp');
+
+    const res = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: signup.user.email });
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe('SMTP_NOT_CONFIGURED');
+  });
+
   test('real TCP SMTP transport sends FRONTEND_URL reset link and completes full reset flow', async () => {
     const receivedMessages = [];
     const smtpServer = net.createServer((socket) => {

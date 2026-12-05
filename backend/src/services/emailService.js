@@ -9,21 +9,28 @@ function escapeHtml(value) {
     .replace(/"/g, '&quot;');
 }
 
+function isLocalRelayHost(host) {
+  const h = String(host || '').trim().toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1';
+}
+
 function createEmailService(config, customTransport = null) {
   let transport = customTransport;
 
   if (!transport && config.smtp && config.smtp.host) {
-    const auth =
-      config.smtp.user || config.smtp.pass
-        ? { user: config.smtp.user, pass: config.smtp.pass }
-        : undefined;
-
-    transport = nodemailer.createTransport({
-      host: config.smtp.host,
-      port: config.smtp.port || 587,
-      secure: Boolean(config.smtp.secure),
-      auth,
-    });
+    const hasAuth = Boolean(config.smtp.user && config.smtp.pass);
+    if (hasAuth || isLocalRelayHost(config.smtp.host)) {
+      transport = nodemailer.createTransport({
+        host: config.smtp.host,
+        port: config.smtp.port || 587,
+        secure: Boolean(config.smtp.secure),
+        auth: hasAuth ? { user: config.smtp.user, pass: config.smtp.pass } : undefined,
+      });
+    } else if (process.env.NODE_ENV !== 'test') {
+      console.warn(
+        `[MAILER] SMTP_HOST "${config.smtp.host}" is missing SMTP_USER or SMTP_PASS in backend/.env; email sending disabled until credentials are set.`
+      );
+    }
   }
 
   function isConfigured() {
