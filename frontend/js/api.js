@@ -18,7 +18,7 @@ export function mapErrorMessage(status, data, path) {
     return (data && data.error) || 'Invalid request';
   }
   if (status === 401) {
-    if (path === '/auth/login' && data && data.error) {
+    if ((path === '/auth/login' || path === '/api/auth/login') && data && data.error) {
       return data.error;
     }
     return 'Please log in again';
@@ -27,7 +27,7 @@ export function mapErrorMessage(status, data, path) {
     return (data && data.error) || 'You do not have permission for this action';
   }
   if (status === 404) {
-    return 'Not found';
+    return (data && data.error) || 'Not found';
   }
   if (status === 409) {
     if (
@@ -36,7 +36,8 @@ export function mapErrorMessage(status, data, path) {
         data.code === 'SEAT_TAKEN' ||
         data.code === 'SEAT_UNAVAILABLE' ||
         data.code === 'CAPACITY_BELOW_IN_USE' ||
-        data.code === 'EVENT_HAS_RESERVATIONS')
+        data.code === 'EVENT_HAS_RESERVATIONS' ||
+        data.code === 'SEAT_IN_USE')
     ) {
       return data.error;
     }
@@ -47,6 +48,9 @@ export function mapErrorMessage(status, data, path) {
   }
   if (status === 422) {
     return 'Idempotency key conflict';
+  }
+  if (status === 429) {
+    return (data && data.error) || 'Too many requests, please try again shortly';
   }
   return (data && data.error) || `Request failed (${status})`;
 }
@@ -70,7 +74,8 @@ export async function apiRequest(path, options = {}) {
     const isAuthPage =
       window.location.pathname === '/login.html' ||
       window.location.pathname === '/login';
-    if (!isAuthPage || path !== '/auth/login') {
+    const isLoginCall = path === '/auth/login' || path === '/api/auth/login';
+    if (!isAuthPage || !isLoginCall) {
       window.location.replace('/login.html');
     }
     throw new ApiError(401, mapErrorMessage(401, data, path), data);

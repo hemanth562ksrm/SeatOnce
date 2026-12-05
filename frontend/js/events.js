@@ -1,32 +1,74 @@
 import { apiRequest } from './api.js';
-import { isAdmin, requireAuth, renderNavbar } from './auth.js';
+import { getUser, requireAuth, renderAppShell } from './auth.js';
 import { getRemainingSeconds, startCountdown, syncServerClock } from './countdown.js';
 import {
   applyEventImage,
   confirmDialog,
   el,
+  formatCurrency,
   formatEventDate,
   renderEmptyState,
   renderSkeletonGrid,
   setButtonLoading,
   showToast,
-  svgIcon,
 } from './ui.js';
 
 if (!requireAuth()) {
   throw new Error('Unauthorized');
 }
 
-renderNavbar('events');
-
-const createCta = document.getElementById('create-event-cta');
-if (createCta && isAdmin()) {
-  createCta.classList.remove('hidden');
-}
+const isDashboardPage = window.location.pathname.includes('dashboard');
+renderAppShell({
+  activeKey: isDashboardPage ? 'dashboard' : 'events',
+  pageTitle: isDashboardPage ? 'User Dashboard' : 'Events',
+  welcomeSubtitle: `Welcome back, ${getUser()?.name || 'Member'} — real-time seat availability`,
+  searchPlaceholder: 'Search events, cities...',
+  onSearch: (val) => {
+    if (searchInput) {
+      searchInput.value = val;
+      currentFilters.q = val;
+      currentPage = 1;
+      loadCatalog();
+    }
+  },
+});
 
 const grid = document.getElementById('events-grid');
+const featuredGrid = document.getElementById('featured-grid');
+const featuredSection = document.getElementById('featured-section');
+const chipsContainer = document.getElementById('category-chips');
+const searchInput = document.getElementById('filter-q');
+const locationSelect = document.getElementById('filter-location');
+const dateSelect = document.getElementById('filter-date');
+const sortSelect = document.getElementById('filter-sort');
+const paginationBar = document.getElementById('catalog-pagination');
+
+const CATEGORIES = [
+  'All',
+  'Music',
+  'Sports',
+  'Technology',
+  'Education',
+  'Entertainment',
+  'Food',
+  'Culture',
+  'Art',
+  'Business',
+];
+
+const currentFilters = {
+  q: '',
+  category: 'All',
+  location: '',
+  date: 'upcoming',
+  sort: 'upcoming',
+};
+
+let currentPage = 1;
+const PAGE_SIZE = 9;
 let hasLoadedOnce = false;
-const cardCountdowns = new Map(); // eventId -> { holdId, stop }
+let latestRenderedIds = '';
+const cardCountdowns = new Map();
 
 function generateUuid() {
   if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -49,14 +91,24 @@ function getOrCreateIdempotencyKey(holdId) {
   return key;
 }
 
+function stopCardCountdown(eventId) {
+  const entry = cardCountdowns.get(eventId);
+  if (entry) {
+    entry.stop();
+    cardCountdowns.delete(eventId);
+  }
+}
+
+function clearAllCardCountdowns() {
+  for (const id of Array.from(cardCountdowns.keys())) {
+    stopCardCountdown(id);
+  }
+}
+
 function getAvailabilityBadge(ev) {
-  if (ev.available <= 0) {
-    return { text: 'SOLD OUT', cls: 'badge badge-danger' };
-  }
-  if (ev.available / ev.capacity < 0.2) {
-    return { text: 'Almost full', cls: 'badge badge-warning' };
-  }
-  return { text: 'Available', cls: 'badge badge-success' };
+  if (ev.available <= 0) return { text: 'SOLD OUT', cls: 'badge badge-danger' };
+  if (ev.available / ev.capacity < 0.2) return { text: 'Almost full', cls: 'badge badge-warning' };
+  return { text: `${ev.available.toLocaleString()} left`, cls: 'badge badge-success' };
 }
 
 function calcWidths(ev) {
@@ -66,16 +118,9 @@ function calcWidths(ev) {
   return { confirmedPct: `${confirmedPct}%`, heldPct: `${heldPct}%` };
 }
 
-function stopCardCountdown(eventId) {
-  const entry = cardCountdowns.get(eventId);
-  if (entry) {
-    entry.stop();
-    cardCountdowns.delete(eventId);
-  }
-}
-
 function updateCardHoldStrip(card, ev, activeHold) {
   const slot = card.querySelector('[data-field="holdSlot"]');
+  if (!slot) return;
   const existing = cardCountdowns.get(ev.id);
 
   if (!activeHold) {
@@ -93,40 +138,27 @@ function updateCardHoldStrip(card, ev, activeHold) {
   slot.textContent = '';
   slot.classList.remove('hidden');
 
-  const pill = el('span', { className: 'countdown-pill small', 'aria-live': 'off', text: '00:00' });
-  const srSpan = el('span', { className: 'sr-only', 'aria-live': 'polite' });
-
-  const confirmBtn = el('button', {
-    type: 'button',
-    className: 'btn btn-primary btn-sm',
-    text: 'Confirm booking',
-  });
-  const cancelBtn = el('button', {
-    type: 'button',
-    className: 'btn btn-secondary btn-sm',
-    text: 'Cancel hold',
-  });
+  const pill = el('span', { className: 'countdown-pill small', 'aria-live': 'off', text: '02:00' });
+  const confirmBtn = el('button', { type: 'button', className: 'btn btn-primary btn-sm', text: 'Confirm booking' });
+  const cancelBtn = el('button', { type: 'button', className: 'btn btn-secondary btn-sm', text: 'Cancel hold' });
 
   confirmBtn.addEventListener('click', async (e) => {
     e.stopPropagation();
     const key = getOrCreateIdempotencyKey(activeHold.id);
     setButtonLoading(confirmBtn, true, 'Confirming...');
     try {
-      const booking = await apiRequest(`/holds/${encodeURIComponent(activeHold.id)}/confirm`, {
+      const booking = await apiRequest(`/api/reservations/${encodeURIComponent(activeHold.id)}/confirm`, {
         method: 'POST',
         headers: { 'Idempotency-Key': key },
       });
       stopCardCountdown(ev.id);
-      showToast(`Booking confirmed! Ref: ${booking.id}`, 'success');
-      await loadEvents({ silent: true });
+      showToast(`Booking confirmed (${booking.booking_code || booking.id})!`, 'success');
+      await loadCatalog({ silent: true });
     } catch (err) {
       showToast(err.message, 'error');
       setButtonLoading(confirmBtn, false);
       if (err.status === 410 || getRemainingSeconds(activeHold.expires_at) <= 0) {
-        pill.textContent = 'Hold expired';
-        pill.className = 'countdown-pill small expired';
-        confirmBtn.disabled = true;
-        await loadEvents({ silent: true });
+        await loadCatalog({ silent: true });
       }
     }
   });
@@ -141,15 +173,12 @@ function updateCardHoldStrip(card, ev, activeHold) {
       danger: true,
     });
     if (!ok) return;
-
     setButtonLoading(cancelBtn, true, 'Cancelling...');
     try {
-      await apiRequest(`/reservations/${encodeURIComponent(activeHold.id)}/cancel`, {
-        method: 'POST',
-      });
+      await apiRequest(`/api/reservations/${encodeURIComponent(activeHold.id)}/cancel`, { method: 'POST' });
       stopCardCountdown(ev.id);
       showToast('Hold cancelled.', 'success');
-      await loadEvents({ silent: true });
+      await loadCatalog({ silent: true });
     } catch (err) {
       showToast(err.message, 'error');
       setButtonLoading(cancelBtn, false);
@@ -160,14 +189,13 @@ function updateCardHoldStrip(card, ev, activeHold) {
     el('div', { className: 'card-hold-top' }, [
       el('strong', {
         className: 'small',
-        text: `You are holding ${activeHold.seats} seat${activeHold.seats === 1 ? '' : 's'}${
-          Array.isArray(activeHold.seat_ids) && activeHold.seat_ids.length > 0
+        text: `Active hold: ${activeHold.seats} seat(s)${
+          Array.isArray(activeHold.seat_ids) && activeHold.seat_ids.length
             ? ` (${activeHold.seat_ids.join(', ')})`
             : ''
         }`,
       }),
       pill,
-      srSpan,
     ]),
     el('div', { className: 'booking-actions' }, [confirmBtn, cancelBtn]),
   ]);
@@ -177,113 +205,90 @@ function updateCardHoldStrip(card, ev, activeHold) {
   const handle = startCountdown({
     expiresAt: activeHold.expires_at,
     serverTime: activeHold.server_time,
-    onTick: ({ remaining, formatted, state, srUpdate }) => {
+    onTick: ({ remaining, formatted, state }) => {
       pill.textContent = formatted;
       pill.className = 'countdown-pill small';
       if (state === 'warning') pill.classList.add('warning');
       if (state === 'danger') pill.classList.add('danger');
       if (state === 'expired') pill.classList.add('expired');
-      if (srUpdate) srSpan.textContent = srUpdate;
-      if (remaining <= 0) {
-        confirmBtn.disabled = true;
-      } else if (!confirmBtn.querySelector('.spinner')) {
-        confirmBtn.disabled = false;
-      }
+      if (remaining <= 0) confirmBtn.disabled = true;
     },
     onExpire: async () => {
       confirmBtn.disabled = true;
-      await loadEvents({ silent: true });
+      await loadCatalog({ silent: true });
     },
   });
 
   cardCountdowns.set(ev.id, { holdId: activeHold.id, stop: handle.stop });
 }
 
-function buildStatBox(label, value, fieldKey) {
-  return el('div', { className: 'seat-stat' }, [
-    el('span', { className: 'seat-stat-label', text: label }),
-    el('span', { className: 'seat-stat-val', dataset: { field: fieldKey }, text: String(value) }),
-  ]);
-}
-
 function buildEventCard(ev, activeHold) {
   const detailUrl = `/event.html?id=${encodeURIComponent(ev.id)}`;
-  const badgeInfo = getAvailabilityBadge(ev);
+  const badge = getAvailabilityBadge(ev);
   const { confirmedPct, heldPct } = calcWidths(ev);
 
-  const coverImg = el('img', { loading: 'lazy', dataset: { field: 'image' } });
-  applyEventImage(coverImg, ev.image_url, ev.name);
+  const imgEl = el('img', { loading: 'lazy' });
+  applyEventImage(imgEl, ev.image_url, ev.name);
 
   const card = el(
     'article',
     {
       className: 'event-card',
       dataset: { eventId: ev.id },
+      tabindex: '0',
+      role: 'button',
+      'aria-label': `${ev.name}, ${ev.available} of ${ev.capacity} available`,
     },
     [
-      el('div', { className: 'event-card-media' }, [coverImg]),
-      el('div', { className: 'event-card-body' }, [
-        el('div', { className: 'event-card-top' }, [
-          el('h2', { className: 'card-title', dataset: { field: 'name' }, text: ev.name }),
-          el('span', { className: badgeInfo.cls, dataset: { field: 'badge' }, text: badgeInfo.text }),
+      el('div', { className: 'event-card-media' }, [
+        imgEl,
+        el('div', { className: 'media-overlay-badges' }, [
+          el('span', { className: 'badge badge-navy', text: ev.category || 'General' }),
+          ev.is_demo ? el('span', { className: 'badge badge-warning', text: 'Demo Event' }) : null,
         ]),
-        el('div', { className: 'event-meta' }, [
-          el('span', { className: 'event-meta-item' }, [
-            svgIcon('M8 2v4m8-4v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', { size: 15 }),
-            el('span', { dataset: { field: 'dateText' }, text: formatEventDate(ev.event_date) }),
+      ]),
+      el('div', { className: 'event-card-body' }, [
+        el('div', { className: 'stack-sm' }, [
+          el('div', { className: 'event-card-top' }, [
+            el('h3', { className: 'card-title', text: ev.name }),
+            el('span', { className: badge.cls, dataset: { field: 'badge' }, text: badge.text }),
           ]),
-          el('span', { className: 'event-meta-item' }, [
-            svgIcon('M12 21s-6-5.33-6-10a6 6 0 1 1 12 0c0 4.67-6 10-6 10zm0-7a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', { size: 15 }),
-            el('span', { dataset: { field: 'locationText' }, text: ev.location || 'Location TBA' }),
+          el('div', { className: 'event-meta' }, [
+            el('span', { className: 'event-meta-item', text: formatEventDate(ev.event_date) }),
+            el('span', { className: 'event-meta-item', text: ev.location || ev.venue || 'Location TBA' }),
           ]),
+        ]),
+        el('div', { className: 'event-price-row' }, [
+          el('span', {
+            className: 'price-tag',
+            text: ev.starting_price_cents > 0 ? `From ${formatCurrency(ev.starting_price_cents)}` : 'Free Entry',
+          }),
+          el('span', {
+            className: 'small muted',
+            text: `${ev.capacity.toLocaleString()} capacity`,
+          }),
         ]),
         el('div', { className: 'seat-breakdown' }, [
-          buildStatBox('Available seats', ev.available, 'available'),
-          buildStatBox('Total capacity', ev.capacity, 'capacity'),
-          buildStatBox('Confirmed seats', ev.confirmed, 'confirmed'),
-          buildStatBox('Active held seats', ev.active_holds, 'activeHolds'),
+          el('div', { className: 'seat-stat' }, [
+            el('span', { className: 'seat-stat-label', text: 'Available' }),
+            el('span', { className: 'seat-stat-val', dataset: { field: 'available' }, text: ev.available.toLocaleString() }),
+          ]),
+          el('div', { className: 'seat-stat' }, [
+            el('span', { className: 'seat-stat-label', text: 'Confirmed' }),
+            el('span', { className: 'seat-stat-val', dataset: { field: 'confirmed' }, text: ev.confirmed.toLocaleString() }),
+          ]),
         ]),
-        el('div', {
-          className: 'avail-bar',
-          role: 'progressbar',
-          'aria-label': 'Occupied vs available capacity',
-          'aria-valuemin': '0',
-          'aria-valuemax': String(ev.capacity),
-          'aria-valuenow': String(ev.confirmed + ev.active_holds),
-          dataset: { field: 'progressBar' },
-        }, [
-          el('div', {
-            className: 'avail-seg-confirmed',
-            dataset: { field: 'segConfirmed' },
-            style: `width: ${confirmedPct}`,
-          }),
-          el('div', {
-            className: 'avail-seg-held',
-            dataset: { field: 'segHeld' },
-            style: `width: ${heldPct}`,
-          }),
-        ]),
-        el('div', { className: 'avail-legend' }, [
-          el('span', { className: 'legend-item' }, [
-            el('span', { className: 'legend-dot dot-confirmed' }),
-            el('span', { dataset: { field: 'confirmedText' }, text: `${ev.confirmed} confirmed` }),
-          ]),
-          el('span', { className: 'legend-item' }, [
-            el('span', { className: 'legend-dot dot-held' }),
-            el('span', { dataset: { field: 'heldText' }, text: `${ev.active_holds} held` }),
-          ]),
-          el('span', { className: 'legend-item' }, [
-            el('span', { className: 'legend-dot dot-free' }),
-            el('span', { dataset: { field: 'freeText' }, text: `${ev.available} available` }),
-          ]),
+        el('div', { className: 'avail-bar', 'aria-hidden': 'true' }, [
+          el('div', { className: 'avail-seg-confirmed', dataset: { field: 'segConfirmed' }, style: `width: ${confirmedPct}` }),
+          el('div', { className: 'avail-seg-held', dataset: { field: 'segHeld' }, style: `width: ${heldPct}` }),
         ]),
         el('div', { className: 'hidden', dataset: { field: 'holdSlot' } }),
-        el('div', { style: 'margin-top: auto;' }, [
+        el('div', { style: 'margin-top: auto; padding-top: 4px;' }, [
           el('a', {
             href: detailUrl,
             className: 'btn btn-primary',
             style: 'width: 100%;',
-            text: 'View Details and Book Seats',
+            text: ev.available > 0 ? 'View Details & Book Seats' : 'View Details (SOLD OUT)',
           }),
         ]),
       ]),
@@ -294,120 +299,229 @@ function buildEventCard(ev, activeHold) {
     if (e.target.closest('a, button')) return;
     window.location.href = detailUrl;
   });
+  card.addEventListener('keydown', (e) => {
+    if (e.target === card && (e.key === 'Enter' || e.key === ' ')) {
+      e.preventDefault();
+      window.location.href = detailUrl;
+    }
+  });
 
   updateCardHoldStrip(card, ev, activeHold);
   return card;
 }
 
-function updateEventCard(card, ev, activeHold) {
-  const badgeInfo = getAvailabilityBadge(ev);
-  const { confirmedPct, heldPct } = calcWidths(ev);
-
-  const imgEl = card.querySelector('[data-field="image"]');
-  applyEventImage(imgEl, ev.image_url, ev.name);
-
-  card.querySelector('[data-field="name"]').textContent = ev.name;
-  card.querySelector('[data-field="dateText"]').textContent = formatEventDate(ev.event_date);
-  card.querySelector('[data-field="locationText"]').textContent = ev.location || 'Location TBA';
-
+function patchCard(card, ev, activeHold) {
+  const badge = getAvailabilityBadge(ev);
   const badgeEl = card.querySelector('[data-field="badge"]');
-  badgeEl.className = badgeInfo.cls;
-  badgeEl.textContent = badgeInfo.text;
+  if (badgeEl) {
+    badgeEl.className = badge.cls;
+    badgeEl.textContent = badge.text;
+  }
+  const availEl = card.querySelector('[data-field="available"]');
+  if (availEl) availEl.textContent = ev.available.toLocaleString();
+  const confEl = card.querySelector('[data-field="confirmed"]');
+  if (confEl) confEl.textContent = ev.confirmed.toLocaleString();
 
-  card.querySelector('[data-field="available"]').textContent = String(ev.available);
-  card.querySelector('[data-field="capacity"]').textContent = String(ev.capacity);
-  card.querySelector('[data-field="confirmed"]').textContent = String(ev.confirmed);
-  card.querySelector('[data-field="activeHolds"]').textContent = String(ev.active_holds);
-
-  const progressBar = card.querySelector('[data-field="progressBar"]');
-  progressBar.setAttribute('aria-valuemax', String(ev.capacity));
-  progressBar.setAttribute('aria-valuenow', String(ev.confirmed + ev.active_holds));
-
-  card.querySelector('[data-field="segConfirmed"]').style.width = confirmedPct;
-  card.querySelector('[data-field="segHeld"]').style.width = heldPct;
-  card.querySelector('[data-field="confirmedText"]').textContent = `${ev.confirmed} confirmed`;
-  card.querySelector('[data-field="heldText"]').textContent = `${ev.active_holds} held`;
-  card.querySelector('[data-field="freeText"]').textContent = `${ev.available} available`;
+  const { confirmedPct, heldPct } = calcWidths(ev);
+  const segC = card.querySelector('[data-field="segConfirmed"]');
+  const segH = card.querySelector('[data-field="segHeld"]');
+  if (segC) segC.style.width = confirmedPct;
+  if (segH) segH.style.width = heldPct;
 
   updateCardHoldStrip(card, ev, activeHold);
 }
 
-function renderEvents(events, reservations) {
-  const prevScrollY = window.scrollY;
-
-  const activeHoldByEvent = new Map();
-  for (const r of reservations) {
-    if (r.server_time) syncServerClock(r.server_time);
-    if (r.status === 'held' && r.remaining_ttl_seconds > 0 && !activeHoldByEvent.has(r.event_id)) {
-      activeHoldByEvent.set(r.event_id, r);
-    }
-  }
-
-  if (!events.length) {
-    for (const id of cardCountdowns.keys()) stopCardCountdown(id);
-    grid.className = '';
-    renderEmptyState(grid, {
-      message: 'No events have been created yet.',
-      ctaText: isAdmin() ? 'Create the first event' : 'View my bookings',
-      ctaHref: isAdmin() ? '/create-event.html' : '/my-bookings.html',
+function renderCategoryChips() {
+  if (!chipsContainer) return;
+  chipsContainer.textContent = '';
+  for (const cat of CATEGORIES) {
+    const btn = el('button', {
+      type: 'button',
+      className: `filter-chip${currentFilters.category === cat ? ' active' : ''}`,
+      text: cat,
+      onClick: () => {
+        currentFilters.category = cat;
+        currentPage = 1;
+        renderCategoryChips();
+        loadCatalog();
+      },
     });
-    return;
+    chipsContainer.appendChild(btn);
   }
-
-  grid.className = 'events-grid';
-  Array.from(grid.children).forEach((child) => {
-    if (!child.dataset.eventId) child.remove();
-  });
-
-  const incomingIds = new Set(events.map((e) => e.id));
-  Array.from(grid.querySelectorAll('[data-event-id]')).forEach((card) => {
-    const id = card.dataset.eventId;
-    if (!incomingIds.has(id)) {
-      stopCardCountdown(id);
-      card.remove();
-    }
-  });
-
-  events.forEach((ev, idx) => {
-    if (ev.server_time) syncServerClock(ev.server_time);
-    const activeHold = activeHoldByEvent.get(ev.id) || null;
-    let card = grid.querySelector(`[data-event-id="${ev.id}"]`);
-    if (card) {
-      updateEventCard(card, ev, activeHold);
-    } else {
-      card = buildEventCard(ev, activeHold);
-    }
-    const atIdx = grid.children[idx];
-    if (atIdx !== card) {
-      grid.insertBefore(card, atIdx || null);
-    }
-  });
-
-  window.scrollTo(0, prevScrollY);
 }
 
-async function loadEvents({ silent = false } = {}) {
+function populateLocations(locations = []) {
+  if (!locationSelect) return;
+  const current = currentFilters.location;
+  if (locationSelect.options.length > 1 && locations.length === locationSelect.options.length - 1) return;
+  locationSelect.textContent = '';
+  locationSelect.appendChild(el('option', { value: '', text: 'All locations' }));
+  for (const loc of locations) {
+    locationSelect.appendChild(el('option', { value: loc, text: loc, selected: loc === current }));
+  }
+}
+
+function renderPagination(total) {
+  if (!paginationBar) return;
+  paginationBar.textContent = '';
+  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  if (totalPages <= 1) return;
+
+  paginationBar.appendChild(
+    el('button', {
+      type: 'button',
+      className: 'btn btn-secondary btn-sm',
+      disabled: currentPage <= 1,
+      text: 'Previous',
+      onClick: () => {
+        currentPage = Math.max(1, currentPage - 1);
+        loadCatalog();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+    })
+  );
+  paginationBar.appendChild(
+    el('span', { className: 'small muted', text: `Page ${currentPage} of ${totalPages} (${total} events)` })
+  );
+  paginationBar.appendChild(
+    el('button', {
+      type: 'button',
+      className: 'btn btn-secondary btn-sm',
+      disabled: currentPage >= totalPages,
+      text: 'Next',
+      onClick: () => {
+        currentPage = Math.min(totalPages, currentPage + 1);
+        loadCatalog();
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      },
+    })
+  );
+}
+
+async function loadCatalog({ silent = false } = {}) {
   if (!hasLoadedOnce && !silent) {
-    grid.className = 'events-grid';
-    renderSkeletonGrid(grid, 3);
+    renderSkeletonGrid(grid, 6);
   }
 
   try {
-    const [eventsData, bookingsData] = await Promise.all([
-      apiRequest('/events'),
-      apiRequest('/me/reservations'),
+    const params = new URLSearchParams();
+    if (currentFilters.q) params.set('q', currentFilters.q);
+    if (currentFilters.category && currentFilters.category !== 'All') {
+      params.set('category', currentFilters.category);
+    }
+    if (currentFilters.location) params.set('location', currentFilters.location);
+    if (currentFilters.date) params.set('date', currentFilters.date);
+    if (currentFilters.sort) params.set('sort', currentFilters.sort);
+    params.set('page', String(currentPage));
+    params.set('limit', String(PAGE_SIZE));
+
+    const [eventsRes, myRes] = await Promise.all([
+      apiRequest(`/api/events?${params.toString()}`),
+      apiRequest('/api/my/reservations'),
     ]);
+
+    const events = eventsRes.events || [];
     hasLoadedOnce = true;
-    renderEvents(eventsData.events || [], bookingsData.reservations || []);
+
+    populateLocations(eventsRes.locations || []);
+
+    const holdByEvent = new Map();
+    for (const r of myRes.reservations || []) {
+      if (r.server_time) syncServerClock(r.server_time);
+      if (r.status === 'held' && r.remaining_ttl_seconds > 0 && !holdByEvent.has(r.event_id)) {
+        holdByEvent.set(r.event_id, r);
+      }
+    }
+
+    if (featuredSection && featuredGrid) {
+      const showFeatured =
+        currentPage === 1 &&
+        !currentFilters.q &&
+        currentFilters.category === 'All' &&
+        !currentFilters.location &&
+        events.length >= 3;
+      featuredSection.classList.toggle('hidden', !showFeatured);
+      if (showFeatured && featuredGrid.children.length === 0) {
+        featuredGrid.textContent = '';
+        for (const ev of events.slice(0, 3)) {
+          featuredGrid.appendChild(buildEventCard(ev, holdByEvent.get(ev.id) || null));
+        }
+      }
+    }
+
+    if (events.length === 0) {
+      clearAllCardCountdowns();
+      latestRenderedIds = '';
+      renderEmptyState(grid, {
+        message: 'No events match your current filters.',
+        ctaText: 'Reset filters',
+        onCtaClick: () => {
+          currentFilters.q = '';
+          currentFilters.category = 'All';
+          currentFilters.location = '';
+          currentFilters.date = 'upcoming';
+          if (searchInput) searchInput.value = '';
+          if (locationSelect) locationSelect.value = '';
+          if (dateSelect) dateSelect.value = 'upcoming';
+          currentPage = 1;
+          renderCategoryChips();
+          loadCatalog();
+        },
+      });
+      renderPagination(0);
+      return;
+    }
+
+    const idsKey = events.map((e) => e.id).join(',');
+    if (silent && idsKey === latestRenderedIds) {
+      for (const ev of events) {
+        const card = grid.querySelector(`[data-event-id="${ev.id}"]`);
+        if (card) patchCard(card, ev, holdByEvent.get(ev.id) || null);
+      }
+    } else {
+      clearAllCardCountdowns();
+      grid.textContent = '';
+      for (const ev of events) {
+        grid.appendChild(buildEventCard(ev, holdByEvent.get(ev.id) || null));
+      }
+      latestRenderedIds = idsKey;
+    }
+
+    renderPagination(eventsRes.total || events.length);
   } catch (err) {
     if (!silent) showToast(err.message, 'error');
   }
 }
 
-loadEvents();
-const pollTimer = setInterval(() => loadEvents({ silent: true }), 4000);
+renderCategoryChips();
 
-window.addEventListener('beforeunload', () => {
-  clearInterval(pollTimer);
-  for (const id of cardCountdowns.keys()) stopCardCountdown(id);
+let searchDebounce = null;
+searchInput?.addEventListener('input', () => {
+  clearTimeout(searchDebounce);
+  searchDebounce = setTimeout(() => {
+    currentFilters.q = searchInput.value.trim();
+    currentPage = 1;
+    loadCatalog();
+  }, 200);
 });
+
+locationSelect?.addEventListener('change', () => {
+  currentFilters.location = locationSelect.value;
+  currentPage = 1;
+  loadCatalog();
+});
+
+dateSelect?.addEventListener('change', () => {
+  currentFilters.date = dateSelect.value;
+  currentPage = 1;
+  loadCatalog();
+});
+
+sortSelect?.addEventListener('change', () => {
+  currentFilters.sort = sortSelect.value;
+  currentPage = 1;
+  loadCatalog();
+});
+
+loadCatalog();
+setInterval(() => loadCatalog({ silent: true }), 4000);

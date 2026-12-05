@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>User Dashboard — SeatOnce</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
+  <link rel="stylesheet" href="/css/styles.css" />
+</head>
+<body>
+  <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+  <div class="app-shell">
+    <aside id="app-sidebar" class="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar" class="app-topbar"></header>
+      <main class="app-content">
+        <section class="hero">
+          <span class="badge badge-orange" style="margin-bottom: 10px;">Live Seat Availability</span>
+          <h2 class="hero-title">Discover Concerts, Sports, Tech Summits &amp; Workshops</h2>
+          <p class="hero-sub">
+            Select exact seats from interactive venue layouts, hold them with a synced 2-minute countdown, and download your confirmed reservation pass instantly.
+          </p>
+          <div class="hero-actions">
+            <a href="#catalog" class="btn btn-hero-light">Browse Events</a>
+            <a href="/calendar.html" class="btn btn-hero-outline">View Calendar</a>
+            <a href="/my-bookings.html" class="btn btn-hero-outline">My Bookings</a>
+          </div>
+        </section>
+
+        <section class="filter-panel" aria-label="Filter events">
+          <div id="category-chips" class="chip-row"></div>
+          <div class="filter-controls">
+            <input id="filter-q" class="input" type="search" placeholder="Search event name, venue, or city..." />
+            <select id="filter-location" class="input" aria-label="Filter by location">
+              <option value="">All locations</option>
+            </select>
+            <select id="filter-date" class="input" aria-label="Filter by date">
+              <option value="upcoming">Upcoming events</option>
+              <option value="this_week">Next 7 days</option>
+              <option value="this_month">Next 30 days</option>
+              <option value="">All dates</option>
+            </select>
+            <select id="filter-sort" class="input" aria-label="Sort events">
+              <option value="upcoming">Sort: Soonest date</option>
+              <option value="popular">Sort: Most popular</option>
+              <option value="price_asc">Sort: Lowest starting price</option>
+              <option value="newest">Sort: Recently added</option>
+            </select>
+          </div>
+        </section>
+
+        <section id="featured-section" class="hidden">
+          <div class="section-header">
+            <h2 class="section-title">Featured Highlights</h2>
+            <span class="small muted">Demo Showcase Catalog</span>
+          </div>
+          <div id="featured-grid" class="events-grid"></div>
+        </section>
+
+        <section id="catalog">
+          <div class="section-header">
+            <h2 class="section-title">All Events</h2>
+            <span class="small muted">Auto-refreshes every 4s from PostgreSQL</span>
+          </div>
+          <div id="events-grid" class="events-grid" aria-live="polite"></div>
+          <div id="catalog-pagination" class="booking-actions" style="justify-content: center; margin-top: 24px;"></div>
+        </section>
+      </main>
+    </div>
+  </div>
+  <script type="module" src="/js/events.js"></script>
+</body>
+</html>

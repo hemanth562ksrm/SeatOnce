@@ -6,189 +6,213 @@
   <title>Event &amp; Seat Selection — SeatOnce</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
-  <header id="navbar"></header>
+  <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+  <div class="app-shell">
+    <aside id="app-sidebar" class="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar" class="app-topbar"></header>
+      <main class="app-content">
+        <div style="margin-bottom: 16px;">
+          <a href="/events.html" class="btn btn-secondary btn-sm">&larr; Back to Events</a>
+        </div>
 
-  <main class="container">
-    <div style="margin-bottom: 16px;">
-      <a href="/events.html" class="btn btn-ghost btn-sm">&larr; Back to Events</a>
-    </div>
-
-    <section id="event-missing" class="card error-page hidden">
-      <h1 class="page-title">Event not found</h1>
-      <p class="page-subtitle">The requested event does not exist or the link is missing an event ID.</p>
-      <div style="margin-top: 24px;">
-        <a href="/events.html" class="btn btn-primary">Browse Events</a>
-      </div>
-    </section>
-
-    <section id="event-skeleton" class="detail-layout">
-      <div class="skeleton-card">
-        <div class="skeleton-line md"></div>
-        <div class="skeleton-line lg"></div>
-        <div class="skeleton-line"></div>
-      </div>
-      <div class="skeleton-card">
-        <div class="skeleton-line md"></div>
-        <div class="skeleton-line"></div>
-        <div class="skeleton-line sm"></div>
-      </div>
-    </section>
-
-    <div id="event-wrapper" class="hidden">
-      <section id="event-content" class="detail-layout">
-        <!-- Availability Card -->
-        <article class="card stack-md">
-          <div class="event-detail-media">
-            <img id="ev-image" src="/images/event-fallback.svg" alt="Event cover" />
+        <section id="event-missing" class="card error-page hidden">
+          <h2 class="page-title">Event not found</h2>
+          <p class="page-subtitle">The requested event does not exist or the link is missing an event ID.</p>
+          <div style="margin-top: 24px;">
+            <a href="/events.html" class="btn btn-primary">Browse Events</a>
           </div>
+        </section>
 
-          <div class="event-card-top">
-            <h1 id="ev-name" class="page-title"></h1>
-            <span id="ev-status-badge" class="badge badge-success"></span>
+        <section id="event-skeleton" class="detail-layout">
+          <div class="skeleton-card">
+            <div class="skeleton-line md"></div>
+            <div class="skeleton-line lg"></div>
+            <div class="skeleton-line"></div>
           </div>
-
-          <div class="event-meta">
-            <span class="event-meta-item">
-              <span id="ev-date">Date TBA</span>
-            </span>
-            <span class="event-meta-item">
-              <span id="ev-location">Location TBA</span>
-            </span>
+          <div class="skeleton-card">
+            <div class="skeleton-line md"></div>
+            <div class="skeleton-line"></div>
+            <div class="skeleton-line sm"></div>
           </div>
+        </section>
 
-          <div class="seat-breakdown">
-            <div class="seat-stat">
-              <span class="seat-stat-label">Available seats</span>
-              <span id="ev-available" class="seat-stat-val">0</span>
-            </div>
-            <div class="seat-stat">
-              <span class="seat-stat-label">Total capacity</span>
-              <span id="ev-capacity" class="seat-stat-val">0</span>
-            </div>
-            <div class="seat-stat">
-              <span class="seat-stat-label">Confirmed seats</span>
-              <span id="ev-confirmed" class="seat-stat-val">0</span>
-            </div>
-            <div class="seat-stat">
-              <span class="seat-stat-label">Active held seats</span>
-              <span id="ev-held" class="seat-stat-val">0</span>
-            </div>
-          </div>
-
-          <div class="avail-bar" aria-hidden="true">
-            <div id="ev-seg-confirmed" class="avail-seg-confirmed" style="width: 0%"></div>
-            <div id="ev-seg-held" class="avail-seg-held" style="width: 0%"></div>
-          </div>
-
-          <div class="avail-legend">
-            <span class="legend-item">
-              <span class="legend-dot dot-confirmed"></span>
-              <span id="ev-confirmed-text">0 confirmed</span>
-            </span>
-            <span class="legend-item">
-              <span class="legend-dot dot-held"></span>
-              <span id="ev-held-text">0 held</span>
-            </span>
-            <span class="legend-item">
-              <span class="legend-dot dot-free"></span>
-              <span id="ev-free-text">0 available</span>
-            </span>
-          </div>
-
-          <div class="card-header" style="padding-top: 12px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
-            <span id="reconcile-badge" class="badge badge-muted">Checking books...</span>
-            <span class="small muted">Seat map refreshes every 4s</span>
-          </div>
-        </article>
-
-        <!-- Hold & Confirm Column -->
-        <div class="stack-lg">
-          <article id="hold-form-card" class="card stack-md">
-            <h2 class="card-title">Selected seats</h2>
-            <p id="sold-out-banner" class="form-alert hidden" role="status">
-              SOLD OUT — no seats are currently available for this event.
-            </p>
-
-            <form id="hold-form" class="stack-md">
-              <div class="selected-seats-box" aria-live="polite">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
-                  <strong id="selected-count-label" class="small">0 seats selected</strong>
-                  <button id="clear-selection-btn" type="button" class="btn btn-ghost btn-sm hidden">Clear</button>
-                </div>
-                <div id="selected-seat-chips" class="seat-chips"></div>
-                <p id="selected-empty-hint" class="small muted" style="margin: 0;">
-                  Click available (blue) seats in the theatre map below to select up to 10 seats (2-minute hold limit).
-                </p>
+        <div id="event-wrapper" class="hidden">
+          <section id="event-content" class="detail-layout">
+            <!-- Event Details & Availability Card -->
+            <article class="card stack-md">
+              <div class="event-detail-media">
+                <img id="ev-image" src="/images/event-fallback.svg" alt="Event cover" />
               </div>
 
-              <button id="hold-submit" type="submit" class="btn btn-primary" disabled>
-                Hold selected seats
-              </button>
-            </form>
-          </article>
+              <div class="event-card-top">
+                <div class="stack-sm">
+                  <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <span id="ev-category-badge" class="badge badge-navy">General</span>
+                    <span id="ev-demo-badge" class="badge badge-warning hidden">Demo Event</span>
+                  </div>
+                  <h2 id="ev-name" class="page-title"></h2>
+                </div>
+                <span id="ev-status-badge" class="badge badge-success"></span>
+              </div>
 
-          <!-- Active Hold Panel -->
-          <article id="active-hold-card" class="card hold-panel-active stack-md hidden">
-            <div class="event-card-top">
-              <h2 class="card-title">Active hold</h2>
-              <span id="hold-countdown" class="countdown-pill" aria-live="off">02:00</span>
-              <span id="hold-countdown-sr" class="sr-only" aria-live="polite"></span>
+              <p id="ev-description" class="small" style="margin: 0; color: var(--text-secondary);"></p>
+
+              <div class="event-meta">
+                <span class="event-meta-item"><strong>Date:</strong> <span id="ev-date">Date TBA</span></span>
+                <span class="event-meta-item"><strong>End:</strong> <span id="ev-end-date">TBA</span></span>
+                <span class="event-meta-item"><strong>Venue:</strong> <span id="ev-venue">Venue TBA</span></span>
+                <span class="event-meta-item"><strong>City:</strong> <span id="ev-location">Location TBA</span></span>
+                <span class="event-meta-item"><strong>Organizer:</strong> <span id="ev-organiser">SeatOnce Organizer</span></span>
+              </div>
+
+              <div>
+                <div class="small" style="font-weight: 700; margin-bottom: 8px;">Ticket Categories</div>
+                <div id="ev-tier-list" class="chip-row"></div>
+              </div>
+
+              <div class="seat-breakdown">
+                <div class="seat-stat">
+                  <span class="seat-stat-label">Available seats</span>
+                  <span id="ev-available" class="seat-stat-val">0</span>
+                </div>
+                <div class="seat-stat">
+                  <span class="seat-stat-label">Total capacity</span>
+                  <span id="ev-capacity" class="seat-stat-val">0</span>
+                </div>
+                <div class="seat-stat">
+                  <span class="seat-stat-label">Confirmed seats</span>
+                  <span id="ev-confirmed" class="seat-stat-val">0</span>
+                </div>
+                <div class="seat-stat">
+                  <span class="seat-stat-label">Active held seats</span>
+                  <span id="ev-held" class="seat-stat-val">0</span>
+                </div>
+              </div>
+
+              <div class="avail-bar" aria-hidden="true">
+                <div id="ev-seg-confirmed" class="avail-seg-confirmed" style="width: 0%"></div>
+                <div id="ev-seg-held" class="avail-seg-held" style="width: 0%"></div>
+              </div>
+
+              <div class="card-header" style="padding-top: 10px; border-top: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+                <span id="reconcile-badge" class="badge badge-muted hidden">Checking books...</span>
+                <a href="#seat-map-section" class="btn btn-primary btn-sm">Book Tickets &darr;</a>
+                <span class="small muted">Seat map refreshes every 4s</span>
+              </div>
+            </article>
+
+            <!-- Hold & Confirm Column -->
+            <div class="stack-lg">
+              <article id="hold-form-card" class="card stack-md">
+                <div class="event-card-top">
+                  <h2 class="card-title">Booking summary</h2>
+                  <span id="total-booking-price" class="price-tag">Free</span>
+                </div>
+                <p id="sold-out-banner" class="form-alert hidden" role="status">
+                  SOLD OUT — no seats are currently available for this event.
+                </p>
+
+                <form id="hold-form" class="stack-md">
+                  <div class="selected-seats-box" aria-live="polite">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+                      <strong id="selected-count-label" class="small">0 seats selected</strong>
+                      <button id="clear-selection-btn" type="button" class="btn btn-ghost btn-sm hidden">Clear</button>
+                    </div>
+                    <div id="selected-seat-chips" class="seat-chips"></div>
+                    <p id="selected-empty-hint" class="small muted" style="margin: 0;">
+                      Click available (green) seats below to select up to 10 seats (2-minute hold limit).
+                    </p>
+                  </div>
+
+                  <button id="hold-submit" type="submit" class="btn btn-primary" disabled>
+                    Hold selected seats
+                  </button>
+                </form>
+              </article>
+
+              <!-- Active Hold Panel (Yellow) -->
+              <article id="active-hold-card" class="card hold-panel-active stack-md hidden">
+                <div class="event-card-top">
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <h2 class="card-title">Active hold</h2>
+                    <span class="badge badge-warning">2 min hold</span>
+                  </div>
+                  <span id="hold-countdown" class="countdown-pill" aria-live="off">02:00</span>
+                  <span id="hold-countdown-sr" class="sr-only" aria-live="polite"></span>
+                </div>
+
+                <p id="hold-summary" class="small" style="margin: 0; font-weight: 600;"></p>
+                <p id="hold-seat-list" class="small mono" style="margin: 0;"></p>
+                <p id="hold-idem-info" class="small muted mono" style="margin: 0;"></p>
+
+                <div class="booking-actions">
+                  <button id="confirm-hold-btn" type="button" class="btn btn-primary">Confirm selection &amp; book</button>
+                  <button id="cancel-hold-btn" type="button" class="btn btn-secondary">Cancel hold</button>
+                </div>
+              </article>
+
+              <!-- Confirmed Booking Receipt -->
+              <article id="booking-receipt" class="receipt-box stack-sm hidden" aria-live="polite">
+                <div class="event-card-top">
+                  <strong>Booking confirmed</strong>
+                  <span id="receipt-code" class="badge badge-success mono"></span>
+                </div>
+                <div id="receipt-seats" class="small" style="font-weight: 600;"></div>
+                <div id="receipt-amount" class="small muted"></div>
+                <div class="ref-row">
+                  <span id="receipt-ref" class="mono small muted"></span>
+                </div>
+                <div class="booking-actions" style="margin-top: 8px;">
+                  <button id="download-ticket-btn" type="button" class="btn btn-primary btn-sm">Download Ticket</button>
+                  <button id="copy-ref-btn" type="button" class="btn btn-secondary btn-sm">Copy reference</button>
+                  <a href="/my-bookings.html" class="btn btn-ghost btn-sm">My bookings &rarr;</a>
+                </div>
+              </article>
+            </div>
+          </section>
+
+          <!-- Interactive Stadium / Theatre Seat Map -->
+          <section id="seat-map-section" class="card theatre-panel stack-md" aria-label="Interactive theatre seat selection">
+            <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+              <div>
+                <h2 class="card-title">Choose your seats</h2>
+                <span id="max-hold-label" class="small muted">Max 10 seats per hold</span>
+              </div>
+              <div class="booking-actions">
+                <button id="zoom-out-btn" type="button" class="btn btn-secondary btn-sm" aria-label="Zoom out seat map">-</button>
+                <button id="zoom-reset-btn" type="button" class="btn btn-secondary btn-sm">100%</button>
+                <button id="zoom-in-btn" type="button" class="btn btn-secondary btn-sm" aria-label="Zoom in seat map">+</button>
+              </div>
             </div>
 
-            <p id="hold-summary" class="small" style="margin: 0; font-weight: 600;"></p>
-            <p id="hold-seat-list" class="small mono" style="margin: 0;"></p>
-            <p id="hold-idem-info" class="small muted mono" style="margin: 0;"></p>
+            <div class="screen-indicator" aria-hidden="true">STAGE / SCREEN</div>
 
-            <div class="booking-actions">
-              <button id="confirm-hold-btn" type="button" class="btn btn-primary">Confirm booking</button>
-              <button id="cancel-hold-btn" type="button" class="btn btn-secondary">Cancel hold</button>
+            <div class="seat-legend" aria-label="Seat status legend">
+              <span class="seat-legend-item"><span class="seat-swatch swatch-available"></span> Available</span>
+              <span class="seat-legend-item"><span class="seat-swatch swatch-selected"></span> Selected</span>
+              <span class="seat-legend-item"><span class="seat-swatch swatch-held"></span> Active hold</span>
+              <span class="seat-legend-item"><span class="seat-swatch swatch-booked"></span> Booked</span>
+              <span class="seat-legend-item"><span class="seat-swatch swatch-disabled"></span> Disabled</span>
             </div>
-          </article>
 
-          <!-- Confirmed Booking Receipt -->
-          <article id="booking-receipt" class="receipt-box stack-sm hidden" aria-live="polite">
-            <strong>Booking confirmed</strong>
-            <div id="receipt-seats" class="small" style="font-weight: 600;"></div>
-            <div class="ref-row">
-              <span id="receipt-ref" class="mono small"></span>
-              <button id="copy-ref-btn" type="button" class="btn btn-secondary btn-sm">Copy reference</button>
+            <div class="seat-toolbar">
+              <div id="seat-category-tabs" class="chip-row"></div>
+              <div id="seat-row-pagination" class="booking-actions"></div>
             </div>
-            <a href="/my-bookings.html" class="small" style="font-weight: 600;">View in My bookings &rarr;</a>
-          </article>
-        </div>
-      </section>
 
-      <!-- Interactive Theatre Seat Map -->
-      <section class="card theatre-panel stack-md" aria-label="Interactive theatre seat selection">
-        <div class="card-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
-          <h2 class="card-title">Choose your seats</h2>
-          <span id="max-hold-label" class="small muted">Max 10 seats per hold</span>
+            <div class="seat-map-scroll">
+              <div id="seat-rows" class="seat-rows"></div>
+            </div>
+          </section>
         </div>
-
-        <div class="screen-indicator" aria-hidden="true">Screen / Stage</div>
-
-        <div class="seat-legend" aria-label="Seat status legend">
-          <span class="seat-legend-item"><span class="seat-swatch swatch-available"></span> Available</span>
-          <span class="seat-legend-item"><span class="seat-swatch swatch-selected"></span> Selected</span>
-          <span class="seat-legend-item"><span class="seat-swatch swatch-booked"></span> Booked</span>
-          <span class="seat-legend-item"><span class="seat-swatch swatch-held"></span> Active hold</span>
-          <span class="seat-legend-item"><span class="seat-swatch swatch-disabled"></span> Disabled</span>
-        </div>
-
-        <div class="seat-map-scroll">
-          <div id="seat-rows" class="seat-rows"></div>
-        </div>
-      </section>
+      </main>
     </div>
-  </main>
-
-  <footer class="site-footer">
-    <div class="container">SeatOnce</div>
-  </footer>
+  </div>
 
   <script type="module" src="/js/event.js"></script>
 </body>

@@ -1,11 +1,13 @@
 import { apiRequest } from './api.js';
-import { getUser, isAdmin, requireAuth, renderNavbar } from './auth.js';
+import { getUser, isAdmin, requireAuth, renderAppShell } from './auth.js';
 import { getRemainingSeconds, startCountdown, syncServerClock } from './countdown.js';
 import {
   applyEventImage,
   confirmDialog,
   copyText,
+  downloadBookingTicket,
   el,
+  formatCurrency,
   formatEventDate,
   setButtonLoading,
   showToast,
@@ -15,64 +17,85 @@ if (!requireAuth()) {
   throw new Error('Unauthorized');
 }
 
-renderNavbar('events');
+renderAppShell({
+  activeKey: 'events',
+  pageTitle: 'Event Details & Seat Map',
+  welcomeSubtitle: 'Select exact seats and confirm within the 2-minute hold window',
+});
 
 const params = new URLSearchParams(window.location.search);
 const eventId = params.get('id');
 
-const missingEl = document.getElementById('event-missing');
-const skeletonEl = document.getElementById('event-skeleton');
-const wrapperEl = document.getElementById('event-wrapper');
+const missingSection = document.getElementById('event-missing');
+const skeletonSection = document.getElementById('event-skeleton');
+const wrapperSection = document.getElementById('event-wrapper');
 
 const evImageEl = document.getElementById('ev-image');
+const evCategoryBadgeEl = document.getElementById('ev-category-badge');
+const evDemoBadgeEl = document.getElementById('ev-demo-badge');
 const evNameEl = document.getElementById('ev-name');
-const evDateEl = document.getElementById('ev-date');
-const evLocationEl = document.getElementById('ev-location');
+const evDescEl = document.getElementById('ev-description');
 const evBadgeEl = document.getElementById('ev-status-badge');
+const evDateEl = document.getElementById('ev-date');
+const evEndDateEl = document.getElementById('ev-end-date');
+const evVenueEl = document.getElementById('ev-venue');
+const evLocationEl = document.getElementById('ev-location');
+const evOrganiserEl = document.getElementById('ev-organiser');
+const evTierListEl = document.getElementById('ev-tier-list');
 const evAvailableEl = document.getElementById('ev-available');
 const evCapacityEl = document.getElementById('ev-capacity');
 const evConfirmedEl = document.getElementById('ev-confirmed');
 const evHeldEl = document.getElementById('ev-held');
-const segConfirmedEl = document.getElementById('ev-seg-confirmed');
-const segHeldEl = document.getElementById('ev-seg-held');
-const confirmedTextEl = document.getElementById('ev-confirmed-text');
-const heldTextEl = document.getElementById('ev-held-text');
-const freeTextEl = document.getElementById('ev-free-text');
+const segConfirmed = document.getElementById('ev-seg-confirmed');
+const segHeld = document.getElementById('ev-seg-held');
 const reconcileBadgeEl = document.getElementById('reconcile-badge');
 
-const holdForm = document.getElementById('hold-form');
 const soldOutBanner = document.getElementById('sold-out-banner');
-const selectedCountLabel = document.getElementById('selected-count-label');
-const selectedChipsEl = document.getElementById('selected-seat-chips');
-const selectedEmptyHint = document.getElementById('selected-empty-hint');
-const clearSelectionBtn = document.getElementById('clear-selection-btn');
+const holdForm = document.getElementById('hold-form');
 const holdSubmitBtn = document.getElementById('hold-submit');
+const selectedCountLabelEl = document.getElementById('selected-count-label');
+const selectedSeatChipsEl = document.getElementById('selected-seat-chips');
+const selectedEmptyHintEl = document.getElementById('selected-empty-hint');
+const totalBookingPriceEl = document.getElementById('total-booking-price');
+const clearSelectionBtn = document.getElementById('clear-selection-btn');
+const maxHoldLabelEl = document.getElementById('max-hold-label');
+
+const seatRowsEl = document.getElementById('seat-rows');
+const seatCategoryTabsEl = document.getElementById('seat-category-tabs');
+const seatRowPaginationEl = document.getElementById('seat-row-pagination');
+const zoomOutBtn = document.getElementById('zoom-out-btn');
+const zoomResetBtn = document.getElementById('zoom-reset-btn');
+const zoomInBtn = document.getElementById('zoom-in-btn');
 
 const activeHoldCard = document.getElementById('active-hold-card');
-const holdCountdownEl = document.getElementById('hold-countdown');
-const holdCountdownSrEl = document.getElementById('hold-countdown-sr');
 const holdSummaryEl = document.getElementById('hold-summary');
 const holdSeatListEl = document.getElementById('hold-seat-list');
 const holdIdemInfoEl = document.getElementById('hold-idem-info');
+const holdCountdownEl = document.getElementById('hold-countdown');
+const holdCountdownSrEl = document.getElementById('hold-countdown-sr');
 const confirmHoldBtn = document.getElementById('confirm-hold-btn');
 const cancelHoldBtn = document.getElementById('cancel-hold-btn');
 
 const receiptBox = document.getElementById('booking-receipt');
+const receiptCodeEl = document.getElementById('receipt-code');
 const receiptSeatsEl = document.getElementById('receipt-seats');
+const receiptAmountEl = document.getElementById('receipt-amount');
 const receiptRefEl = document.getElementById('receipt-ref');
 const copyRefBtn = document.getElementById('copy-ref-btn');
-
-const maxHoldLabelEl = document.getElementById('max-hold-label');
-const seatRowsEl = document.getElementById('seat-rows');
+const downloadTicketBtn = document.getElementById('download-ticket-btn');
 
 let currentEvent = null;
-let latestSeats = [];
-let maxPerHold = 10;
-const selectedSeatCodes = new Set();
 let activeHold = null;
+let lastConfirmedBooking = null;
 let countdownHandle = null;
-let lastBookingRef = '';
-let pollTimer = null;
+let maxPerHold = 10;
+let latestSeats = [];
+let latestCategories = [];
+let activeCategoryFilter = 'All';
+let currentRowPage = 1;
+const ROWS_PER_PAGE = 15;
+let zoomScale = 1;
+const selectedSeatCodes = new Set();
 
 function generateUuid() {
   if (window.crypto && typeof window.crypto.randomUUID === 'function') {
@@ -94,13 +117,13 @@ function getStoredIdempotencyKey(holdId) {
 }
 
 function getOrCreateIdempotencyKey(holdId) {
-  const storageKey = getIdempotencyStorageKey(holdId);
-  let key = sessionStorage.getItem(storageKey);
-  if (!key) {
-    key = generateUuid();
-    sessionStorage.setItem(storageKey, key);
+  const k = getIdempotencyStorageKey(holdId);
+  let val = sessionStorage.getItem(k);
+  if (!val) {
+    val = generateUuid();
+    sessionStorage.setItem(k, val);
   }
-  return key;
+  return val;
 }
 
 function createArmchairIcon() {
@@ -112,48 +135,51 @@ function createArmchairIcon() {
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
   svg.setAttribute('aria-hidden', 'true');
-
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute(
     'd',
-    'M6 10V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4M4 10h16a1 1 0 0 1 1 1v4a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-4a1 1 0 0 1 1-1ZM6 16v3M18 16v3'
+    'M6 10V6a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4M4 11a2 2 0 0 1 2 2v3h12v-3a2 2 0 1 1 4 0v5H2v-5a2 2 0 0 1 2-2ZM6 16v3M18 16v3'
   );
   svg.appendChild(path);
   return svg;
 }
 
-function getOrderedSelectedSeats() {
-  const indexMap = new Map(latestSeats.map((s) => [s.seat_code, s.seat_index]));
-  return Array.from(selectedSeatCodes).sort(
-    (a, b) => (indexMap.get(a) || 0) - (indexMap.get(b) || 0)
-  );
+function getSelectedSeatObjects() {
+  const byCode = new Map(latestSeats.map((s) => [s.seat_code, s]));
+  const list = [];
+  for (const code of selectedSeatCodes) {
+    if (byCode.has(code)) list.push(byCode.get(code));
+  }
+  list.sort((a, b) => a.seat_index - b.seat_index);
+  return list;
 }
 
 function syncSelectionSummary() {
-  const soldOut = currentEvent ? currentEvent.available <= 0 : false;
-  soldOutBanner.classList.toggle('hidden', !soldOut);
+  const chosen = getSelectedSeatObjects();
+  const count = chosen.length;
+  const totalCents = chosen.reduce((sum, s) => sum + (s.price_cents || 0), 0);
 
-  const ordered = getOrderedSelectedSeats();
-  selectedCountLabel.textContent = `${ordered.length} seat${ordered.length === 1 ? '' : 's'} selected`;
-  clearSelectionBtn.classList.toggle('hidden', ordered.length === 0);
-  selectedEmptyHint.classList.toggle('hidden', ordered.length > 0);
-  selectedEmptyHint.textContent = soldOut
-    ? 'No seats available to select.'
-    : `Click available (blue) seats in the theatre map below to select up to ${maxPerHold} seats.`;
+  selectedCountLabelEl.textContent = `${count} seat${count === 1 ? '' : 's'} selected`;
+  totalBookingPriceEl.textContent = count > 0 ? formatCurrency(totalCents) : '—';
+  clearSelectionBtn.classList.toggle('hidden', count === 0);
+  selectedEmptyHintEl.classList.toggle('hidden', count > 0);
 
-  selectedChipsEl.textContent = '';
-  for (const code of ordered) {
-    selectedChipsEl.appendChild(el('span', { className: 'seat-chip', text: code }));
+  selectedSeatChipsEl.textContent = '';
+  for (const s of chosen) {
+    selectedSeatChipsEl.appendChild(
+      el('span', {
+        className: 'seat-chip',
+        text: `${s.seat_code} · ${s.category_name || 'General'} (${formatCurrency(s.price_cents || 0)})`,
+      })
+    );
   }
 
-  if (!holdSubmitBtn.querySelector('.spinner')) {
-    holdSubmitBtn.disabled = soldOut || ordered.length === 0;
-  }
+  const soldOut = currentEvent && currentEvent.available <= 0;
+  holdSubmitBtn.disabled = count === 0 || soldOut;
 }
 
 function toggleSeatSelection(seat) {
   if (seat.status !== 'available') return;
-
   if (selectedSeatCodes.has(seat.seat_code)) {
     selectedSeatCodes.delete(seat.seat_code);
   } else {
@@ -163,20 +189,100 @@ function toggleSeatSelection(seat) {
     }
     selectedSeatCodes.add(seat.seat_code);
   }
-
   renderSeatMap();
   syncSelectionSummary();
 }
 
+function renderCategoryTabs() {
+  seatCategoryTabsEl.textContent = '';
+  const allBtn = el('button', {
+    type: 'button',
+    className: `filter-chip${activeCategoryFilter === 'All' ? ' active' : ''}`,
+    text: `All Seats (${latestSeats.length.toLocaleString()})`,
+    onClick: () => {
+      activeCategoryFilter = 'All';
+      currentRowPage = 1;
+      renderCategoryTabs();
+      renderSeatMap();
+    },
+  });
+  seatCategoryTabsEl.appendChild(allBtn);
+
+  for (const cat of latestCategories) {
+    const btn = el('button', {
+      type: 'button',
+      className: `filter-chip${activeCategoryFilter === cat.name ? ' active' : ''}`,
+      text: `${cat.name} · ${formatCurrency(cat.price_cents)}`,
+      onClick: () => {
+        activeCategoryFilter = cat.name;
+        currentRowPage = 1;
+        renderCategoryTabs();
+        renderSeatMap();
+      },
+    });
+    seatCategoryTabsEl.appendChild(btn);
+  }
+}
+
 function renderSeatMap() {
+  const filteredSeats =
+    activeCategoryFilter === 'All'
+      ? latestSeats
+      : latestSeats.filter((s) => s.category_name === activeCategoryFilter);
+
+  if (!filteredSeats.length) {
+    seatRowsEl.textContent = '';
+    seatRowsEl.appendChild(el('p', { className: 'muted small', text: 'No seats in this section.' }));
+    seatRowPaginationEl.textContent = '';
+    return;
+  }
+
   const byRow = new Map();
-  for (const seat of latestSeats) {
+  for (const seat of filteredSeats) {
     if (!byRow.has(seat.row_label)) byRow.set(seat.row_label, []);
     byRow.get(seat.row_label).push(seat);
   }
 
+  const rowEntries = Array.from(byRow.entries());
+  const totalPages = Math.max(1, Math.ceil(rowEntries.length / ROWS_PER_PAGE));
+  if (currentRowPage > totalPages) currentRowPage = totalPages;
+  const startRow = (currentRowPage - 1) * ROWS_PER_PAGE;
+  const visibleRows = rowEntries.slice(startRow, startRow + ROWS_PER_PAGE);
+
+  seatRowPaginationEl.textContent = '';
+  if (totalPages > 1) {
+    seatRowPaginationEl.append(
+      el('button', {
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        disabled: currentRowPage <= 1,
+        text: 'Prev rows',
+        onClick: () => {
+          currentRowPage = Math.max(1, currentRowPage - 1);
+          renderSeatMap();
+        },
+      }),
+      el('span', {
+        className: 'small muted',
+        text: `Rows ${visibleRows[0]?.[0] || ''}–${visibleRows[visibleRows.length - 1]?.[0] || ''} (${currentRowPage}/${totalPages})`,
+      }),
+      el('button', {
+        type: 'button',
+        className: 'btn btn-secondary btn-sm',
+        disabled: currentRowPage >= totalPages,
+        text: 'Next rows',
+        onClick: () => {
+          currentRowPage = Math.min(totalPages, currentRowPage + 1);
+          renderSeatMap();
+        },
+      })
+    );
+  }
+
   seatRowsEl.textContent = '';
-  for (const [rowLabel, rowSeats] of byRow.entries()) {
+  seatRowsEl.style.transform = zoomScale === 1 ? '' : `scale(${zoomScale})`;
+
+  for (const [rowLabel, rowSeats] of visibleRows) {
     const rowBtns = [];
     for (const seat of rowSeats) {
       const isSelected = seat.status === 'available' && selectedSeatCodes.has(seat.seat_code);
@@ -193,7 +299,7 @@ function renderSeatMap() {
       } else if (seat.status === 'held_by_me') {
         cls += ' seat-held-by-me';
         disabled = true;
-        stateLabel = 'Held by you';
+        stateLabel = 'Active hold (yours)';
       } else if (seat.status === 'held_by_other') {
         cls += ' seat-held-by-other';
         disabled = true;
@@ -214,7 +320,7 @@ function renderSeatMap() {
           type: 'button',
           className: cls,
           disabled,
-          title: `${seat.seat_code} — ${stateLabel}`,
+          title: `${seat.seat_code} (${seat.category_name || 'General'} · ${formatCurrency(seat.price_cents || 0)}) — ${stateLabel}`,
           'aria-label': `Seat ${seat.seat_code}, ${stateLabel}`,
           'aria-pressed': seat.status === 'available' ? String(isSelected) : undefined,
         },
@@ -242,13 +348,31 @@ function renderEvent(ev) {
   if (ev.server_time) syncServerClock(ev.server_time);
 
   applyEventImage(evImageEl, ev.image_url, ev.name);
+  evCategoryBadgeEl.textContent = ev.category || 'General';
+  evDemoBadgeEl.classList.toggle('hidden', !ev.is_demo);
   evNameEl.textContent = ev.name;
+  evDescEl.textContent = ev.description || 'Live limited-capacity event backed by atomic seat locks.';
   evDateEl.textContent = formatEventDate(ev.event_date);
+  evEndDateEl.textContent = ev.end_date ? formatEventDate(ev.end_date) : 'Same day';
+  evVenueEl.textContent = ev.venue || ev.location || 'Venue TBA';
   evLocationEl.textContent = ev.location || 'Location TBA';
-  evAvailableEl.textContent = String(ev.available);
-  evCapacityEl.textContent = String(ev.capacity);
-  evConfirmedEl.textContent = String(ev.confirmed);
-  evHeldEl.textContent = String(ev.active_holds);
+  evOrganiserEl.textContent = ev.organiser_name || 'SeatOnce Organizer';
+
+  evTierListEl.textContent = '';
+  const tiers = Array.isArray(ev.seat_categories) ? ev.seat_categories : [];
+  for (const t of tiers) {
+    evTierListEl.appendChild(
+      el('span', { className: 'tier-pill' }, [
+        el('span', { className: 'tier-dot', style: `background: ${t.color || '#F47B35'};` }),
+        el('span', { text: `${t.name}: ${formatCurrency(t.price_cents)}` }),
+      ])
+    );
+  }
+
+  evAvailableEl.textContent = ev.available.toLocaleString();
+  evCapacityEl.textContent = ev.capacity.toLocaleString();
+  evConfirmedEl.textContent = ev.confirmed.toLocaleString();
+  evHeldEl.textContent = ev.active_holds.toLocaleString();
 
   if (ev.available <= 0) {
     evBadgeEl.className = 'badge badge-danger';
@@ -258,29 +382,27 @@ function renderEvent(ev) {
     evBadgeEl.textContent = 'Almost full';
   } else {
     evBadgeEl.className = 'badge badge-success';
-    evBadgeEl.textContent = 'Available';
+    evBadgeEl.textContent = `${ev.available.toLocaleString()} seats available`;
   }
 
   const cap = Math.max(1, ev.capacity);
   const confirmedPct = Math.min(100, (ev.confirmed / cap) * 100);
   const heldPct = Math.min(100 - confirmedPct, (ev.active_holds / cap) * 100);
-  segConfirmedEl.style.width = `${confirmedPct}%`;
-  segHeldEl.style.width = `${heldPct}%`;
+  segConfirmed.style.width = `${confirmedPct}%`;
+  segHeld.style.width = `${heldPct}%`;
 
-  confirmedTextEl.textContent = `${ev.confirmed} confirmed`;
-  heldTextEl.textContent = `${ev.active_holds} held`;
-  freeTextEl.textContent = `${ev.available} available`;
-
+  const soldOut = ev.available <= 0;
+  soldOutBanner.classList.toggle('hidden', !soldOut);
   syncSelectionSummary();
 }
 
 function renderReconcile(rec) {
   if (rec.balanced) {
     reconcileBadgeEl.className = 'badge badge-success';
-    reconcileBadgeEl.textContent = `Books balanced (${rec.capacity} = ${rec.confirmed} + ${rec.active_holds} + ${rec.available})`;
+    reconcileBadgeEl.textContent = 'Books balanced';
   } else {
     reconcileBadgeEl.className = 'badge badge-danger';
-    reconcileBadgeEl.textContent = 'Books unbalanced';
+    reconcileBadgeEl.textContent = 'Reconcile mismatch';
   }
 }
 
@@ -301,7 +423,7 @@ function showActiveHold(hold) {
   }
 
   activeHoldCard.classList.remove('hidden');
-  holdSummaryEl.textContent = `You are holding ${hold.seats} seat${hold.seats === 1 ? '' : 's'} — confirm within 2 minutes before automatic release.`;
+  holdSummaryEl.textContent = `You are holding ${hold.seats} seat${hold.seats === 1 ? '' : 's'} (${formatCurrency(hold.total_amount_cents || 0)}) — confirm within 2 minutes.`;
   holdSeatListEl.textContent =
     Array.isArray(hold.seat_ids) && hold.seat_ids.length > 0
       ? `Seats: ${hold.seat_ids.join(', ')}`
@@ -321,11 +443,7 @@ function showActiveHold(hold) {
       if (state === 'warning') holdCountdownEl.classList.add('warning');
       if (state === 'danger') holdCountdownEl.classList.add('danger');
       if (state === 'expired') holdCountdownEl.classList.add('expired');
-
-      if (srUpdate) {
-        holdCountdownSrEl.textContent = srUpdate;
-      }
-
+      if (srUpdate) holdCountdownSrEl.textContent = srUpdate;
       if (remaining <= 0) {
         confirmHoldBtn.disabled = true;
       } else if (!confirmHoldBtn.querySelector('.spinner')) {
@@ -340,25 +458,24 @@ function showActiveHold(hold) {
 }
 
 async function loadEvent() {
-  const ev = await apiRequest(`/events/${encodeURIComponent(eventId)}`);
+  const ev = await apiRequest(`/api/events/${encodeURIComponent(eventId)}`);
   renderEvent(ev);
 }
 
 async function loadSeats() {
-  const data = await apiRequest(`/events/${encodeURIComponent(eventId)}/seats`);
+  const data = await apiRequest(`/api/events/${encodeURIComponent(eventId)}/seats`);
   if (data.server_time) syncServerClock(data.server_time);
   maxPerHold = data.max_per_hold || 10;
-  maxHoldLabelEl.textContent = `Max ${maxPerHold} seats per hold`;
+  maxHoldLabelEl.textContent = `Max ${maxPerHold} seats per hold · ${Math.round((data.hold_ttl_seconds || 120) / 60)} min active hold`;
   latestSeats = data.seats || [];
+  latestCategories = data.seat_categories || [];
 
-  // Prune any previously selected seats that are no longer available
   const availSet = new Set(latestSeats.filter((s) => s.status === 'available').map((s) => s.seat_code));
   for (const code of Array.from(selectedSeatCodes)) {
-    if (!availSet.has(code)) {
-      selectedSeatCodes.delete(code);
-    }
+    if (!availSet.has(code)) selectedSeatCodes.delete(code);
   }
 
+  renderCategoryTabs();
   renderSeatMap();
   syncSelectionSummary();
 }
@@ -370,27 +487,43 @@ async function loadReconcile() {
     return;
   }
   reconcileBadgeEl.classList.remove('hidden');
-  const rec = await apiRequest(`/events/${encodeURIComponent(eventId)}/reconcile`);
+  const rec = await apiRequest(`/api/events/${encodeURIComponent(eventId)}/reconcile`);
   renderReconcile(rec);
 }
 
 async function loadExistingHold() {
-  const data = await apiRequest('/me/reservations');
+  const data = await apiRequest('/api/my/reservations');
   const existing = (data.reservations || []).find(
     (r) => r.event_id === eventId && r.status === 'held' && r.remaining_ttl_seconds > 0
   );
-  if (existing) {
-    showActiveHold(existing);
-  }
+  if (existing) showActiveHold(existing);
 }
 
 async function refreshEventState() {
   try {
     await Promise.all([loadEvent(), loadSeats(), loadReconcile()]);
   } catch {
-    // Silent polling errors do not disrupt user
+    // Silent background polling
   }
 }
+
+zoomOutBtn.addEventListener('click', () => {
+  zoomScale = Math.max(0.75, Number((zoomScale - 0.1).toFixed(2)));
+  zoomResetBtn.textContent = `${Math.round(zoomScale * 100)}%`;
+  renderSeatMap();
+});
+
+zoomResetBtn.addEventListener('click', () => {
+  zoomScale = 1;
+  zoomResetBtn.textContent = '100%';
+  renderSeatMap();
+});
+
+zoomInBtn.addEventListener('click', () => {
+  zoomScale = Math.min(1.35, Number((zoomScale + 0.1).toFixed(2)));
+  zoomResetBtn.textContent = `${Math.round(zoomScale * 100)}%`;
+  renderSeatMap();
+});
 
 clearSelectionBtn.addEventListener('click', () => {
   selectedSeatCodes.clear();
@@ -400,7 +533,7 @@ clearSelectionBtn.addEventListener('click', () => {
 
 holdForm.addEventListener('submit', async (e) => {
   e.preventDefault();
-  const seatIds = getOrderedSelectedSeats();
+  const seatIds = getSelectedSeatObjects().map((s) => s.seat_code);
   if (seatIds.length === 0) {
     showToast('Select at least 1 available seat first.', 'error');
     return;
@@ -412,14 +545,14 @@ holdForm.addEventListener('submit', async (e) => {
 
   setButtonLoading(holdSubmitBtn, true, 'Holding...');
   try {
-    const hold = await apiRequest(`/events/${encodeURIComponent(eventId)}/hold`, {
+    const hold = await apiRequest(`/api/events/${encodeURIComponent(eventId)}/holds`, {
       method: 'POST',
       body: JSON.stringify({ seat_ids: seatIds }),
     });
     selectedSeatCodes.clear();
     receiptBox.classList.add('hidden');
     showActiveHold(hold);
-    showToast(`Held seats: ${hold.seat_ids.join(', ')}`, 'success');
+    showToast(`Held ${hold.seats} seat(s): ${hold.seat_ids.join(', ')}`, 'success');
     await refreshEventState();
   } catch (err) {
     showToast(err.message, 'error');
@@ -432,61 +565,61 @@ holdForm.addEventListener('submit', async (e) => {
 
 confirmHoldBtn.addEventListener('click', async () => {
   if (!activeHold) return;
-  const hold = activeHold;
-  const key = getOrCreateIdempotencyKey(hold.id);
+  const key = getOrCreateIdempotencyKey(activeHold.id);
   holdIdemInfoEl.textContent = `Idempotency-Key: ${key}`;
 
   setButtonLoading(confirmHoldBtn, true, 'Confirming...');
   try {
-    const booking = await apiRequest(`/holds/${encodeURIComponent(hold.id)}/confirm`, {
+    const booking = await apiRequest(`/api/reservations/${encodeURIComponent(activeHold.id)}/confirm`, {
       method: 'POST',
       headers: { 'Idempotency-Key': key },
     });
+    lastConfirmedBooking = {
+      ...booking,
+      event_name: currentEvent?.name,
+      event_date: currentEvent?.event_date,
+      venue: currentEvent?.venue,
+      location: currentEvent?.location,
+    };
     stopHoldCountdown();
-    activeHold = null;
     activeHoldCard.classList.add('hidden');
+    activeHold = null;
 
-    lastBookingRef = booking.id;
+    receiptCodeEl.textContent = booking.booking_code || '';
+    receiptRefEl.textContent = `Reservation UUID: ${booking.id}`;
     receiptSeatsEl.textContent =
       Array.isArray(booking.seat_ids) && booking.seat_ids.length > 0
-        ? `Booked seats: ${booking.seat_ids.join(', ')}`
-        : `${booking.seats} seat(s) booked`;
-    receiptRefEl.textContent = `Reference: ${booking.id}`;
+        ? `Confirmed seats: ${booking.seat_ids.join(', ')}`
+        : `${booking.seats} seat(s) confirmed`;
+    receiptAmountEl.textContent = `Confirmed booking value: ${formatCurrency(booking.total_amount_cents || 0)} (No online payment required)`;
     receiptBox.classList.remove('hidden');
     showToast('Booking confirmed!', 'success');
     await refreshEventState();
   } catch (err) {
     showToast(err.message, 'error');
-    if (err.status === 410) {
-      stopHoldCountdown();
-      holdCountdownEl.textContent = 'Hold expired';
-      holdCountdownEl.className = 'countdown-pill expired';
+    if (err.status === 410 || getRemainingSeconds(activeHold.expires_at) <= 0) {
       confirmHoldBtn.disabled = true;
+      await refreshEventState();
     }
-    await refreshEventState();
   } finally {
     setButtonLoading(confirmHoldBtn, false);
-    if (activeHold && getRemainingSeconds(activeHold.expires_at) <= 0) {
-      confirmHoldBtn.disabled = true;
-    }
   }
 });
 
 cancelHoldBtn.addEventListener('click', async () => {
   if (!activeHold) return;
-  const confirmed = await confirmDialog({
-    title: 'Cancel this hold?',
-    message: `Release ${activeHold.seats} held seat${activeHold.seats === 1 ? '' : 's'} back to the theatre pool?`,
+  const ok = await confirmDialog({
+    title: 'Cancel hold?',
+    message: `Release ${activeHold.seats} held seat${activeHold.seats === 1 ? '' : 's'} immediately?`,
     confirmText: 'Cancel hold',
     cancelText: 'Keep hold',
     danger: true,
   });
-  if (!confirmed) return;
+  if (!ok) return;
 
-  const hold = activeHold;
   setButtonLoading(cancelHoldBtn, true, 'Cancelling...');
   try {
-    await apiRequest(`/reservations/${encodeURIComponent(hold.id)}/cancel`, {
+    await apiRequest(`/api/reservations/${encodeURIComponent(activeHold.id)}/cancel`, {
       method: 'POST',
     });
     stopHoldCountdown();
@@ -502,35 +635,37 @@ cancelHoldBtn.addEventListener('click', async () => {
 });
 
 copyRefBtn.addEventListener('click', () => {
-  if (lastBookingRef) copyText(lastBookingRef);
+  const ref = lastConfirmedBooking?.booking_code || lastConfirmedBooking?.id || '';
+  if (ref) copyText(ref);
+});
+
+downloadTicketBtn.addEventListener('click', () => {
+  if (lastConfirmedBooking) {
+    downloadBookingTicket(lastConfirmedBooking, getUser());
+  }
 });
 
 async function init() {
   if (!eventId) {
-    skeletonEl.classList.add('hidden');
-    missingEl.classList.remove('hidden');
+    skeletonSection.classList.add('hidden');
+    missingSection.classList.remove('hidden');
     return;
   }
 
   try {
     await loadEvent();
     await Promise.all([loadSeats(), loadReconcile(), loadExistingHold()]);
-    skeletonEl.classList.add('hidden');
-    wrapperEl.classList.remove('hidden');
-    pollTimer = setInterval(refreshEventState, 4000);
+    skeletonSection.classList.add('hidden');
+    wrapperSection.classList.remove('hidden');
+    setInterval(refreshEventState, 4000);
   } catch (err) {
-    skeletonEl.classList.add('hidden');
+    skeletonSection.classList.add('hidden');
     if (err.status === 404 || err.status === 400) {
-      missingEl.classList.remove('hidden');
+      missingSection.classList.remove('hidden');
     } else {
       showToast(err.message, 'error');
     }
   }
 }
-
-window.addEventListener('beforeunload', () => {
-  if (pollTimer) clearInterval(pollTimer);
-  stopHoldCountdown();
-});
 
 init();

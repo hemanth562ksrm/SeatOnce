@@ -1,10 +1,14 @@
 const TOKEN_KEY = 'seatonce_token';
 const USER_KEY = 'seatonce_user';
 
-let memoryToken = sessionStorage.getItem(TOKEN_KEY) || '';
+function readStored(key) {
+  return sessionStorage.getItem(key) || localStorage.getItem(key) || '';
+}
+
+let memoryToken = readStored(TOKEN_KEY);
 let memoryUser = (() => {
   try {
-    return JSON.parse(sessionStorage.getItem(USER_KEY) || 'null');
+    return JSON.parse(readStored(USER_KEY) || 'null');
   } catch {
     return null;
   }
@@ -27,22 +31,21 @@ export function isAdmin() {
 }
 
 export function getHomeForRole(user = memoryUser) {
-  return user && user.role === 'ADMIN' ? '/admin.html' : '/events.html';
+  return user && user.role === 'ADMIN' ? '/admin/dashboard.html' : '/dashboard.html';
 }
 
-export function setSession({ token, user }) {
+export function setSession({ token, user, rememberMe = false }) {
   memoryToken = token || '';
   memoryUser = user || null;
-  if (memoryToken) {
-    sessionStorage.setItem(TOKEN_KEY, memoryToken);
-  } else {
-    sessionStorage.removeItem(TOKEN_KEY);
-  }
-  if (memoryUser) {
-    sessionStorage.setItem(USER_KEY, JSON.stringify(memoryUser));
-  } else {
-    sessionStorage.removeItem(USER_KEY);
-  }
+
+  sessionStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(USER_KEY);
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
+
+  const storage = rememberMe ? localStorage : sessionStorage;
+  if (memoryToken) storage.setItem(TOKEN_KEY, memoryToken);
+  if (memoryUser) storage.setItem(USER_KEY, JSON.stringify(memoryUser));
 }
 
 export function clearSession() {
@@ -50,6 +53,8 @@ export function clearSession() {
   memoryUser = null;
   sessionStorage.removeItem(TOKEN_KEY);
   sessionStorage.removeItem(USER_KEY);
+  localStorage.removeItem(TOKEN_KEY);
+  localStorage.removeItem(USER_KEY);
 }
 
 export function requireAuth() {
@@ -63,26 +68,43 @@ export function requireAuth() {
 export function requireAdmin() {
   if (!requireAuth()) return false;
   if (!isAdmin()) {
-    window.location.replace('/events.html');
+    window.location.replace('/dashboard.html');
     return false;
   }
   return true;
 }
 
-function createSvgIcon(pathD, className, label) {
+const ICONS = {
+  seat: 'M5 10V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M4 10h16a1 1 0 0 1 1 1v4H3v-4a1 1 0 0 1 1-1ZM5 15v5M19 15v5',
+  dashboard: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  events: 'M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2z',
+  add: 'M12 5v14M5 12h14',
+  bookings: 'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2',
+  seats: 'M4 11V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v4M3 11h18v5H3v-5ZM6 16v4M18 16v4',
+  customers: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87',
+  calendar: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
+  analytics: 'M18 20V10M12 20V4M6 20v-6',
+  finance: 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6',
+  settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
+  bell: 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16zM21 21l-4.35-4.35',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+};
+
+export function createNavIcon(name, className = '') {
+  const pathD = ICONS[name] || ICONS.events;
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '18');
+  svg.setAttribute('height', '18');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
   svg.setAttribute('stroke-width', '2');
   svg.setAttribute('stroke-linecap', 'round');
   svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
   if (className) svg.setAttribute('class', className);
-  if (label) {
-    svg.setAttribute('aria-label', label);
-  } else {
-    svg.setAttribute('aria-hidden', 'true');
-  }
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', pathD);
   svg.appendChild(path);
@@ -102,14 +124,12 @@ export function renderNavbar(activePage = '') {
   const brand = document.createElement('a');
   brand.className = 'brand';
   brand.href = isLoggedIn() ? getHomeForRole() : '/';
-  const seatSvg = createSvgIcon(
-    'M5 10V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M4 10h16a1 1 0 0 1 1 1v4H3v-4a1 1 0 0 1 1-1ZM5 15v5M19 15v5',
-    'brand-icon',
-    'SeatOnce'
-  );
+  const mark = document.createElement('span');
+  mark.className = 'brand-mark';
+  mark.appendChild(createNavIcon('seat', 'brand-icon'));
   const brandText = document.createElement('span');
   brandText.textContent = 'SeatOnce';
-  brand.appendChild(seatSvg);
+  brand.appendChild(mark);
   brand.appendChild(brandText);
   inner.appendChild(brand);
 
@@ -118,86 +138,372 @@ export function renderNavbar(activePage = '') {
   toggleBtn.className = 'nav-toggle';
   toggleBtn.setAttribute('aria-label', 'Toggle navigation menu');
   toggleBtn.setAttribute('aria-expanded', 'false');
-  toggleBtn.appendChild(createSvgIcon('M4 6h16M4 12h16M4 18h16', '', ''));
+  toggleBtn.appendChild(createNavIcon('menu'));
   inner.appendChild(toggleBtn);
 
-  const menu = document.createElement('div');
-  menu.className = 'nav-menu';
-  menu.id = 'nav-menu';
+  const nav = document.createElement('nav');
+  nav.className = 'nav-links';
+  nav.setAttribute('aria-label', 'Primary');
 
-  const links = document.createElement('nav');
-  links.className = 'nav-links';
-  links.setAttribute('aria-label', 'Main navigation');
+  const addLink = (href, label, key) => {
+    const a = document.createElement('a');
+    a.href = href;
+    a.textContent = label;
+    a.className = `nav-link${activePage === key ? ' active' : ''}`;
+    nav.appendChild(a);
+  };
 
   if (isLoggedIn()) {
-    const items = isAdmin()
-      ? [
-          { key: 'admin', label: 'Admin dashboard', href: '/admin.html' },
-          { key: 'create-event', label: 'Create event', href: '/create-event.html' },
-          { key: 'events', label: 'Browse events', href: '/events.html' },
-          { key: 'my-bookings', label: 'My bookings', href: '/my-bookings.html' },
-        ]
-      : [
-          { key: 'events', label: 'Events', href: '/events.html' },
-          { key: 'my-bookings', label: 'My bookings', href: '/my-bookings.html' },
-        ];
-
-    for (const item of items) {
-      const a = document.createElement('a');
-      a.href = item.href;
-      a.className = `nav-link${activePage === item.key ? ' active' : ''}`;
-      if (activePage === item.key) a.setAttribute('aria-current', 'page');
-      a.textContent = item.label;
-      links.appendChild(a);
+    const user = getUser();
+    if (isAdmin()) {
+      addLink('/admin/dashboard.html', 'Admin Dashboard', 'admin');
+    } else {
+      addLink('/dashboard.html', 'Dashboard', 'dashboard');
     }
-    menu.appendChild(links);
+    addLink('/events.html', 'Events', 'events');
+    addLink('/calendar.html', 'Calendar', 'calendar');
+    addLink('/my-bookings.html', 'My bookings', 'my-bookings');
 
-    const userBox = document.createElement('div');
-    userBox.className = 'nav-user';
-
-    const userName = document.createElement('span');
-    userName.className = 'nav-user-name';
-    userName.textContent = memoryUser?.name || memoryUser?.email || '';
-    userBox.appendChild(userName);
-
-    const rolePill = document.createElement('span');
-    rolePill.className = 'role-pill';
-    rolePill.textContent = memoryUser?.role || 'USER';
-    userBox.appendChild(rolePill);
+    const userChip = document.createElement('span');
+    userChip.className = 'nav-user';
+    userChip.textContent = user.name || user.email;
+    nav.appendChild(userChip);
 
     const logoutBtn = document.createElement('button');
     logoutBtn.type = 'button';
-    logoutBtn.id = 'logout-btn';
     logoutBtn.className = 'btn btn-secondary btn-sm';
     logoutBtn.textContent = 'Log out';
     logoutBtn.addEventListener('click', () => {
       clearSession();
       window.location.replace('/login.html');
     });
-    userBox.appendChild(logoutBtn);
-
-    menu.appendChild(userBox);
+    nav.appendChild(logoutBtn);
   } else {
-    const loginLink = document.createElement('a');
-    loginLink.href = '/login.html';
-    loginLink.className = `nav-link${activePage === 'login' ? ' active' : ''}`;
-    loginLink.textContent = 'Log in';
-
-    const signupLink = document.createElement('a');
-    signupLink.href = '/signup.html';
-    signupLink.className = `nav-link${activePage === 'signup' ? ' active' : ''}`;
-    signupLink.textContent = 'Sign up';
-
-    links.appendChild(loginLink);
-    links.appendChild(signupLink);
-    menu.appendChild(links);
+    addLink('/login.html', 'Log in', 'login');
+    const signup = document.createElement('a');
+    signup.href = '/signup.html';
+    signup.textContent = 'Sign up';
+    signup.className = 'btn btn-primary btn-sm';
+    nav.appendChild(signup);
   }
 
   toggleBtn.addEventListener('click', () => {
-    const isOpen = menu.classList.toggle('open');
-    toggleBtn.setAttribute('aria-expanded', String(isOpen));
+    const open = nav.classList.toggle('open');
+    toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
   });
 
-  inner.appendChild(menu);
+  inner.appendChild(nav);
   header.appendChild(inner);
+}
+
+/**
+ * Renders the full responsive SaaS App Shell (Sidebar + Topbar + Notifications)
+ * around a root container (`#app-shell-root`) or binds into existing shell slots.
+ */
+export function renderAppShell({
+  activeKey = 'dashboard',
+  pageTitle = 'SeatOnce',
+  welcomeSubtitle = '',
+  searchPlaceholder = 'Search...',
+  onSearch = null,
+  onAdminSection = null,
+}) {
+  const sidebarEl = document.getElementById('app-sidebar');
+  const topbarEl = document.getElementById('app-topbar');
+  const backdropEl = document.getElementById('sidebar-backdrop');
+  const user = getUser() || { name: 'User', email: '', role: 'USER' };
+  const adminMode = isAdmin();
+
+  if (sidebarEl) {
+    sidebarEl.textContent = '';
+
+    const head = document.createElement('div');
+    head.className = 'sidebar-head';
+    const brand = document.createElement('a');
+    brand.className = 'brand';
+    brand.href = getHomeForRole(user);
+    const mark = document.createElement('span');
+    mark.className = 'brand-mark';
+    mark.appendChild(createNavIcon('seat', 'brand-icon'));
+    const label = document.createElement('span');
+    label.textContent = 'SeatOnce';
+    brand.append(mark, label);
+    head.appendChild(brand);
+
+    const rolePill = document.createElement('span');
+    rolePill.className = 'role-pill';
+    rolePill.textContent = user.role;
+    head.appendChild(rolePill);
+    sidebarEl.appendChild(head);
+
+    const nav = document.createElement('nav');
+    nav.className = 'sidebar-nav';
+    nav.setAttribute('aria-label', 'Sidebar navigation');
+
+    const adminItems = [
+      { key: 'overview', label: 'Dashboard', icon: 'dashboard', href: '/admin/dashboard.html#overview' },
+      { key: 'events', label: 'Events', icon: 'events', href: '/admin/dashboard.html#events' },
+      { key: 'add-event', label: 'Add New Event', icon: 'add', href: '/admin/dashboard.html#add-event' },
+      { key: 'bookings', label: 'Bookings', icon: 'bookings', href: '/admin/dashboard.html#bookings' },
+      { key: 'seats', label: 'Seat Management', icon: 'seats', href: '/admin/dashboard.html#seats' },
+      { key: 'customers', label: 'Customers', icon: 'customers', href: '/admin/dashboard.html#customers' },
+      { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/admin/dashboard.html#calendar' },
+      { key: 'analytics', label: 'Analytics', icon: 'analytics', href: '/admin/dashboard.html#analytics' },
+      { key: 'reports', label: 'Financial Reports', icon: 'finance', href: '/admin/dashboard.html#reports' },
+      { key: 'settings', label: 'Settings', icon: 'settings', href: '/admin/dashboard.html#settings' },
+    ];
+
+    const userItems = [
+      { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: '/dashboard.html' },
+      { key: 'events', label: 'Browse Events', icon: 'events', href: '/events.html' },
+      { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/calendar.html' },
+      { key: 'my-bookings', label: 'My Bookings', icon: 'bookings', href: '/my-bookings.html' },
+    ];
+
+    const items = adminMode ? adminItems : userItems;
+    for (const item of items) {
+      if (adminMode && onAdminSection) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `sidebar-item${activeKey === item.key ? ' active' : ''}`;
+        btn.dataset.navKey = item.key;
+        btn.append(createNavIcon(item.icon), document.createTextNode(item.label));
+        btn.addEventListener('click', () => {
+          closeMobileSidebar();
+          onAdminSection(item.key);
+        });
+        nav.appendChild(btn);
+      } else {
+        const a = document.createElement('a');
+        a.href = item.href;
+        a.className = `sidebar-item${activeKey === item.key ? ' active' : ''}`;
+        a.dataset.navKey = item.key;
+        a.append(createNavIcon(item.icon), document.createTextNode(item.label));
+        nav.appendChild(a);
+      }
+    }
+
+    if (adminMode) {
+      const divider = document.createElement('div');
+      divider.className = 'sidebar-section-label';
+      divider.textContent = 'Public Catalog';
+      nav.appendChild(divider);
+
+      const browseLink = document.createElement('a');
+      browseLink.href = '/events.html';
+      browseLink.className = `sidebar-item${activeKey === 'public-events' ? ' active' : ''}`;
+      browseLink.append(createNavIcon('events'), document.createTextNode('Public Event View'));
+      nav.appendChild(browseLink);
+    }
+
+    sidebarEl.appendChild(nav);
+
+    const footer = document.createElement('div');
+    footer.className = 'sidebar-footer';
+    const logoutBtn = document.createElement('button');
+    logoutBtn.type = 'button';
+    logoutBtn.className = 'sidebar-item';
+    logoutBtn.append(createNavIcon('logout'), document.createTextNode('Logout'));
+    logoutBtn.addEventListener('click', () => {
+      clearSession();
+      window.location.replace('/login.html');
+    });
+    footer.appendChild(logoutBtn);
+    sidebarEl.appendChild(footer);
+  }
+
+  function closeMobileSidebar() {
+    sidebarEl?.classList.remove('open');
+    backdropEl?.classList.remove('open');
+  }
+
+  backdropEl?.addEventListener('click', closeMobileSidebar);
+
+  if (topbarEl) {
+    topbarEl.textContent = '';
+
+    const left = document.createElement('div');
+    left.className = 'topbar-left';
+
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'mobile-menu-btn';
+    menuBtn.setAttribute('aria-label', 'Open sidebar');
+    menuBtn.appendChild(createNavIcon('menu'));
+    menuBtn.addEventListener('click', () => {
+      sidebarEl?.classList.add('open');
+      backdropEl?.classList.add('open');
+    });
+    left.appendChild(menuBtn);
+
+    const titleGroup = document.createElement('div');
+    titleGroup.className = 'topbar-title-group';
+    const h = document.createElement('h1');
+    h.id = 'topbar-page-title';
+    h.className = 'topbar-title';
+    h.textContent = pageTitle;
+    const sub = document.createElement('p');
+    sub.id = 'topbar-welcome-sub';
+    sub.className = 'topbar-sub';
+    sub.textContent = welcomeSubtitle || `Welcome back, ${user.name || user.email}`;
+    titleGroup.append(h, sub);
+    left.appendChild(titleGroup);
+
+    const right = document.createElement('div');
+    right.className = 'topbar-right';
+
+    if (onSearch) {
+      const searchBox = document.createElement('div');
+      searchBox.className = 'topbar-search';
+      const searchIcon = createNavIcon('search');
+      const searchInput = document.createElement('input');
+      searchInput.type = 'search';
+      searchInput.placeholder = searchPlaceholder;
+      searchInput.setAttribute('aria-label', searchPlaceholder);
+      let timer = null;
+      searchInput.addEventListener('input', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => onSearch(searchInput.value.trim()), 200);
+      });
+      searchBox.append(searchIcon, searchInput);
+      right.appendChild(searchBox);
+    }
+
+    // Notifications Bell + Dropdown Popover
+    const notifWrap = document.createElement('div');
+    notifWrap.className = 'notif-wrap';
+    const bellBtn = document.createElement('button');
+    bellBtn.type = 'button';
+    bellBtn.className = 'icon-btn';
+    bellBtn.setAttribute('aria-label', 'Notifications');
+    bellBtn.appendChild(createNavIcon('bell'));
+    const badge = document.createElement('span');
+    badge.className = 'notif-count-dot hidden';
+    badge.textContent = '0';
+    bellBtn.appendChild(badge);
+
+    const popover = document.createElement('div');
+    popover.className = 'notif-popover hidden';
+
+    const popHead = document.createElement('div');
+    popHead.className = 'notif-popover-head';
+    const popTitle = document.createElement('strong');
+    popTitle.className = 'small';
+    popTitle.textContent = 'Notifications';
+    const readAllBtn = document.createElement('button');
+    readAllBtn.type = 'button';
+    readAllBtn.className = 'btn btn-ghost btn-sm';
+    readAllBtn.textContent = 'Mark all read';
+    popHead.append(popTitle, readAllBtn);
+
+    const popList = document.createElement('div');
+    popList.className = 'notif-list';
+    popover.append(popHead, popList);
+    notifWrap.append(bellBtn, popover);
+    right.appendChild(notifWrap);
+
+    const refreshNotifications = async () => {
+      try {
+        const res = await fetch('/api/notifications', {
+          headers: { Authorization: `Bearer ${getToken()}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        const unread = data.unread_count || 0;
+        badge.textContent = unread > 9 ? '9+' : String(unread);
+        badge.classList.toggle('hidden', unread === 0);
+
+        popList.textContent = '';
+        const list = data.notifications || [];
+        if (list.length === 0) {
+          const empty = document.createElement('div');
+          empty.className = 'small muted';
+          empty.style.padding = '16px';
+          empty.textContent = 'No notifications yet.';
+          popList.appendChild(empty);
+          return;
+        }
+        for (const n of list) {
+          const item = document.createElement('div');
+          item.className = `notif-item${n.is_read ? '' : ' unread'}`;
+          const t = document.createElement('strong');
+          t.className = 'small';
+          t.textContent = n.title;
+          const msg = document.createElement('span');
+          msg.className = 'small muted';
+          msg.textContent = n.message;
+          item.append(t, msg);
+          item.addEventListener('click', async () => {
+            if (!n.is_read) {
+              await fetch(`/api/notifications/${encodeURIComponent(n.id)}/read`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${getToken()}` },
+              });
+              await refreshNotifications();
+            }
+          });
+          popList.appendChild(item);
+        }
+      } catch {
+        // Silent background refresh
+      }
+    };
+
+    bellBtn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const willOpen = popover.classList.contains('hidden');
+      popover.classList.toggle('hidden');
+      if (willOpen) {
+        await refreshNotifications();
+      }
+    });
+
+    readAllBtn.addEventListener('click', async () => {
+      await fetch('/api/notifications/read-all', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${getToken()}` },
+      });
+      await refreshNotifications();
+    });
+
+    document.addEventListener('click', (e) => {
+      if (!notifWrap.contains(e.target)) {
+        popover.classList.add('hidden');
+      }
+    });
+
+    refreshNotifications();
+    setInterval(refreshNotifications, 15000);
+
+    // Profile chip
+    const initials = (user.name || user.email || 'U')
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((s) => s[0]?.toUpperCase() || '')
+      .join('');
+    const chip = document.createElement('div');
+    chip.className = 'profile-chip';
+    const av = document.createElement('span');
+    av.className = 'profile-avatar';
+    av.textContent = initials || 'U';
+    const meta = document.createElement('div');
+    meta.className = 'profile-meta';
+    const pName = document.createElement('span');
+    pName.className = 'profile-name';
+    pName.textContent = user.name || user.email;
+    const pRole = document.createElement('span');
+    pRole.className = 'profile-role';
+    pRole.textContent = user.role === 'ADMIN' ? 'Administrator' : 'Member';
+    meta.append(pName, pRole);
+    chip.append(av, meta);
+    right.appendChild(chip);
+
+    topbarEl.append(left, right);
+  }
+}
+
+export function setActiveSidebarKey(key) {
+  document.querySelectorAll('.sidebar-item[data-nav-key]').forEach((node) => {
+    node.classList.toggle('active', node.dataset.navKey === key);
+  });
 }

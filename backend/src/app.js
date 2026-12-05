@@ -22,7 +22,6 @@ const API_PREFIXES = [
   '/me',
   '/my',
   '/notifications',
-  '/calendar',
 ];
 
 function isApiPath(reqPath) {
@@ -55,21 +54,23 @@ function createApp({ pool, config }) {
   app.use('/api', authRouter);
 
   // Protected API routes mounted on both / and /api
-  const buildProtectedSubRouter = () => {
+  const buildProtectedSubRouter = ({ includeCalendar = false } = {}) => {
     const r = express.Router();
     r.use(requireAuth(config.jwtSecret));
     r.use(createAdminRouter(pool));
     r.use(createEventsRouter(pool, config));
     r.use(createReservationsRouter(pool));
     r.use(createNotificationsRouter(pool));
-    r.use(createCalendarRouter(pool));
+    if (includeCalendar) {
+      r.use(createCalendarRouter(pool));
+    }
     return r;
   };
 
   // All /api/* endpoints strictly require auth (except /api/health & /api/auth/* handled above)
-  app.use('/api', buildProtectedSubRouter());
+  app.use('/api', buildProtectedSubRouter({ includeCalendar: true }));
 
-  // Legacy root API paths, preserving browser HTML fallback for GET /events & GET /calendar
+  // Legacy root API paths, preserving browser HTML fallback for GET /events
   const rootProtectedApi = express.Router();
   rootProtectedApi.use((req, res, next) => {
     if (!isApiPath(req.path) || req.path === '/api' || req.path.startsWith('/api/')) {
@@ -77,7 +78,7 @@ function createApp({ pool, config }) {
     }
     if (
       req.method === 'GET' &&
-      (req.path === '/events' || req.path === '/calendar') &&
+      req.path === '/events' &&
       !req.headers.authorization &&
       (req.get('accept') || '').includes('text/html')
     ) {
@@ -88,8 +89,14 @@ function createApp({ pool, config }) {
   rootProtectedApi.use(buildProtectedSubRouter());
   app.use(rootProtectedApi);
 
+  // Explicit page routes where a folder shares the name (e.g. /admin -> admin.html)
+  app.get('/admin', (_req, res) => res.sendFile(path.join(frontendDir, 'admin.html')));
+  app.get('/admin/dashboard', (_req, res) =>
+    res.sendFile(path.join(frontendDir, 'admin', 'dashboard.html'))
+  );
+
   // Serve multi-page frontend assets from ../frontend with .html extension resolution
-  app.use(express.static(frontendDir, { extensions: ['html'] }));
+  app.use(express.static(frontendDir, { extensions: ['html'], redirect: false }));
 
   // Unknown non-API GET requests return frontend/404.html with status 404
   app.use((req, res) => {

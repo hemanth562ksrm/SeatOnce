@@ -6,28 +6,52 @@
   <title>Events — SeatOnce</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
-  <header id="navbar"></header>
+  <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+  <div class="app-shell">
+    <aside id="app-sidebar" class="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar" class="app-topbar"></header>
+      <main class="app-content">
+        <div class="page-header">
+          <div>
+            <h2 class="page-title">Events</h2>
+            <p class="page-subtitle">Browse live events by category, city, and date.</p>
+          </div>
+        </div>
 
-  <main class="container">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">Events</h1>
-        <p class="page-subtitle">Live seat availability across all events (updates every 4 seconds).</p>
-      </div>
-      <a id="create-event-cta" href="/create-event.html" class="btn btn-primary hidden">Create event</a>
+        <section class="filter-panel" aria-label="Filter events">
+          <div id="category-chips" class="chip-row"></div>
+          <div class="filter-controls">
+            <input id="filter-q" class="input" type="search" placeholder="Search event name, venue, or city..." />
+            <select id="filter-location" class="input" aria-label="Filter by location">
+              <option value="">All locations</option>
+            </select>
+            <select id="filter-date" class="input" aria-label="Filter by date">
+              <option value="upcoming">Upcoming events</option>
+              <option value="this_week">Next 7 days</option>
+              <option value="this_month">Next 30 days</option>
+              <option value="">All dates</option>
+            </select>
+            <select id="filter-sort" class="input" aria-label="Sort events">
+              <option value="upcoming">Sort: Soonest date</option>
+              <option value="popular">Sort: Most popular</option>
+              <option value="price_asc">Sort: Lowest starting price</option>
+              <option value="newest">Sort: Recently added</option>
+            </select>
+          </div>
+        </section>
+
+        <section style="margin-top: 22px;">
+          <div id="events-grid" class="events-grid" aria-live="polite"></div>
+          <div id="catalog-pagination" class="booking-actions" style="justify-content: center; margin-top: 24px;"></div>
+        </section>
+      </main>
     </div>
-
-    <div id="events-grid" class="events-grid" aria-live="polite"></div>
-  </main>
-
-  <footer class="site-footer">
-    <div class="container">SeatOnce</div>
-  </footer>
-
+  </div>
   <script type="module" src="/js/events.js"></script>
 </body>
 </html>

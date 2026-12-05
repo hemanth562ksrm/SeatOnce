@@ -1,8 +1,25 @@
-# SeatOnce
+# SeatOnce — Event Booking & Management Platform
 
-**SeatOnce** is a concurrency-safe limited-capacity event seat reservation system built with Node.js 20, Express, and PostgreSQL (`pg` with plain SQL — no ORM).
+**SeatOnce** is a concurrency-safe, full-stack event booking and organizer management platform built with **Node.js 20+**, **Express**, and **PostgreSQL** (`pg` with parameterized plain SQL — no ORM), paired with a responsive white-and-orange SaaS frontend (`#F47B35` primary accent, dark navy text, Chart.js analytics with Canvas fallback).
 
-Its design priority is strict correctness under concurrent load: **zero oversell, deterministic hold expiry, idempotent booking confirmation, owner-only access, and exact reconciliation by construction.**
+Its foundation guarantees strict correctness under concurrent load: **zero oversell, deterministic individual seat locks, 2-minute (`120s`) server-synced hold expiry, idempotent confirmation, role-based access control, and exact reconciliation.**
+
+---
+
+## Key Features
+
+### User Experience
+- **Dedicated User Dashboard (`/dashboard`) & Event Catalog (`/events`)**: Filter events by keyword, category (`Music`, `Sports`, `Technology`, `Education`, `Entertainment`, `Food`, `Culture`, `Art`, `Business`), city/location, date range, and sort order (`Soonest`, `Most Popular`, `Lowest Price`, `Recently Added`).
+- **Event Details & Ticket Tiers (`/event?id=...`)**: Full banner imagery (with SVG category covers & fallback), description, venue, start/end times, organizer details, seat categories (`Platinum`, `Gold`, `Silver`, `General`, `Student`), and live availability.
+- **Interactive Theatre / Stadium Seat Selection**: Row-and-seat grid (`A1`, `A2`, ..., `B1`) with zoom controls, tier tabs, row pagination for stadium capacities up to 10,000 seats, and clear status colors (**Green**: Available, **Blue**: Selected by you, **Yellow**: Active hold, **Red**: Booked, **Grey**: Disabled).
+- **Atomic Holds & Downloadable Tickets**: 2-minute (`120s`) server-synced countdown (`#active-hold-card` highlighted in yellow), idempotent confirmation (`Idempotency-Key`), booking codes (`SO-...`), and downloadable HTML reservation passes.
+- **My Bookings (`/my-bookings`) & Calendar (`/calendar`)**: Manage active holds, view booking details, download confirmed tickets, cancel reservations, and browse scheduled events on an interactive monthly calendar.
+- **In-App Notifications**: Database-backed notifications for hold creation, hold expiry warnings (`<= 45s`), booking confirmations, cancellations, and organizer event updates.
+
+### Admin Experience (`/admin/dashboard` & `/admin`)
+- **Responsive SaaS Sidebar & Topbar**: Dashboard, Events, Add New Event, Bookings, Seat Management, Customers, Calendar, Analytics, Financial Reports, Settings, and Logout.
+- **Real PostgreSQL KPIs & Analytics Charts**: Total Events, Total Bookings, Tickets Sold, Available Seats, Confirmed Booking Value *(explicitly disclosed as reservation value without live payment gateway integration)*, and Upcoming Events, plus Chart.js charts for weekly sales, monthly booking value, status breakdown, popularity, occupancy, and category distribution.
+- **Event, Image & Seat Management**: Create/edit/delete organizer events, upload cover images (PNG/JPEG/WebP up to 2 MB) or use URLs, configure ticket price tiers, and toggle individual seat availability (`PATCH /api/events/:id/seats/:seatCode`).
 
 ---
 
@@ -10,69 +27,40 @@ Its design priority is strict correctness under concurrent load: **zero oversell
 
 ```text
 SeatOnce/
-  backend/          # Express API, PostgreSQL migrations, services, tests, loadtest
-    migrations/
-    scripts/
+  backend/
+    migrations/       # 001..005 idempotent SQL migrations tracked in schema_migrations
+    scripts/          # seed.js (15 demo events), verify.js, create-admin.js, loadtest.js, invariant.sql
     src/
-    tests/
+      middleware/     # JWT auth + requireRole, security headers, CORS, auth rate limiter, errorHandler
+      routes/         # auth, events, reservations, admin, notifications, calendar, health (mounted on / and /api)
+      services/       # eventQueries, seatService, holdService, confirmService, cancelService, adminService, notificationService, sweeper
+    tests/            # Jest + Supertest suites against real PostgreSQL
     .env.example
     package.json
-    package-lock.json
-  frontend/         # Vanilla HTML/CSS/JS UI served by Express
-    index.html
-    app.js
-    styles.css
-  package.json      # Convenience root scripts delegating to backend/
-  render.yaml       # Render Blueprint (uses cd backend && npm ci / npm start)
+  frontend/
+    admin/            # dashboard.html
+    css/              # styles.css (SaaS design tokens & responsive layouts)
+    images/covers/    # Bespoke category SVG artwork + event-fallback.svg
+    js/               # api, auth, ui, charts, countdown, calendar, events, event, my-bookings, admin, login, signup
+    uploads/          # Admin-uploaded event cover images (gitignored runtime files)
+    *.html            # index, login, signup, dashboard, events, event, my-bookings, calendar, admin, create-event, 404
+  render.yaml         # Render Blueprint (Node Web Service + Render PostgreSQL)
   README.md
-  PROMPTS.md
 ```
-
----
-
-## Architecture Overview
-
-- **Express API & Static UI** (`backend/src/app.js`, `backend/src/server.js`, `frontend/`): Serves the REST API and a minimal vanilla HTML/JS frontend resolved from `__dirname` (`../../frontend`). Every API route except `GET /health`, `POST /auth/signup`, and `POST /auth/login` requires a valid JWT Bearer token.
-- **Plain SQL & Explicit Locking** (`backend/src/db.js`, `backend/src/services/`): Transactions run at PostgreSQL `READ COMMITTED` isolation with explicit row-level `FOR UPDATE` locks and a strict global lock order (`events` -> `reservations`).
-- **Derived Availability**: Seat availability is never stored as a mutable counter. It is always computed from `reservations` rows (`status = 'confirmed'` or active `status = 'held' AND expires_at > :t`).
-- **Automatic Migrations** (`backend/src/migrate.js`, `backend/migrations/`): SQL migrations are tracked in `schema_migrations` and applied idempotently on startup under a PostgreSQL advisory lock.
-- **Housekeeping Expiry Sweeper** (`backend/src/services/sweeper.js`): Periodically marks expired holds as `'expired'`, while correctness relies solely on lazy timestamp checks so sleeping/restarting instances never oversell.
 
 ---
 
 ## Database Schema
 
-Defined in [001_initial_schema.sql](backend/migrations/001_initial_schema.sql) and [002_add_user_roles.sql](backend/migrations/002_add_user_roles.sql):
-
-- `users(id, email UNIQUE CHECK (email = lower(email)), password_hash, name, role IN ('ADMIN','USER') DEFAULT 'USER', created_at)`
-- `events(id, name, capacity CHECK (capacity > 0 AND capacity <= 100000), organiser_id, created_at)`
-- `reservations(id, event_id, user_id, seats CHECK (seats > 0), status IN ('held','confirmed','cancelled','expired'), expires_at, created_at, confirmed_at, cancelled_at)`
-- `idempotency_keys(user_id, key, reservation_id, response_json, created_at, PRIMARY KEY (user_id, key))`
-- `schema_migrations(version PRIMARY KEY, applied_at)`
-- Indexes:
-  - `idx_reservations_event_status_expires` on `reservations(event_id, status, expires_at)`
-  - `idx_reservations_user_id` on `reservations(user_id)`
-
----
-
-## How Guarantees G1–G5 Are Enforced
-
-### Concurrency, Lock Order, and the `clock_timestamp()` Rule
-
-1. **Global Lock Order (`events` -> `reservations`)**: Every write transaction (`createHold`, `confirmHold`, `cancelReservation`) locks the parent `events` row (`SELECT ... FROM events WHERE id = $1 FOR UPDATE`) **before** locking any `reservations` row. This serializes concurrent modifications to the same event, eliminates deadlocks between endpoints, and keeps different events completely unblocked from one another.
-2. **Why `clock_timestamp()` After Lock Acquisition**: In PostgreSQL, `now()` returns the transaction start timestamp. If Transaction B blocks waiting on Transaction A's `FOR UPDATE` lock on the event row, `now()` inside Transaction B is stale by the entire wait time. Instead, every transaction acquires the event row lock first, then runs `SELECT clock_timestamp()::text AS now_ts` **once** and passes that exact `:t` timestamp to all expiry comparisons and `expires_at` / `confirmed_at` / `cancelled_at` writes. The app server clock is never used.
-3. **`READ COMMITTED` + Re-check**: Combined with row locks, `READ COMMITTED` ensures that once a transaction acquires a row lock, it evaluates the latest committed state of that row (so a `confirm` that waited past expiry sees `expires_at <= :t` or `status = 'expired'` and returns `410`).
-
-### Guarantee-to-Code Mapping
-
-| Guarantee | Description | File | Function(s) |
-| :--- | :--- | :--- | :--- |
-| **G1** | No oversell under concurrent holds | `backend/src/services/holdService.js`<br>`backend/src/services/eventQueries.js` | `createHold`<br>`getEventAvailability` |
-| **G2** | Lazy expiry (correct without sweeper) + housekeeping sweeper | `backend/src/services/eventQueries.js`<br>`backend/src/services/confirmService.js`<br>`backend/src/services/sweeper.js` | `queryEventsAvailability`<br>`confirmHold`<br>`sweepExpiredHolds`, `startSweeper` |
-| **G3** | Idempotent hold confirmation & key-reuse protection | `backend/src/services/confirmService.js`<br>`backend/src/routes/reservations.js` | `confirmHold`<br>`POST /holds/:id/confirm` handler |
-| **G4** | Owner-only access & double-cancel safety | `backend/src/middleware/auth.js`<br>`backend/src/services/confirmService.js`<br>`backend/src/services/cancelService.js`<br>`backend/src/routes/reservations.js` | `requireAuth`, `requireRole`<br>`confirmHold`<br>`cancelReservation`<br>`GET /me/reservations` handler |
-| **G5** | Exact reconciliation (`available = capacity - active_holds - confirmed`) | `backend/src/services/eventQueries.js`<br>`backend/src/routes/events.js` | `queryEventsAvailability`, `getEventAvailability`<br>`GET /events/:id/reconcile` handler |
-| **RBAC** | `ADMIN` vs `USER` role enforcement & organizer-only event management | `backend/src/middleware/auth.js`<br>`backend/src/routes/auth.js`<br>`backend/src/services/adminService.js`<br>`backend/src/routes/admin.js` | `requireRole`<br>`POST /auth/signup`, `POST /auth/admin/signup`<br>`updateEventForOrganiser`, `deleteEventForOrganiser`, `listOrganiserEventsWithStats`, `getOrganiserEventReservations`<br>`createAdminRouter` |
+Managed automatically on startup via `backend/migrations/001`–`005` (`schema_migrations` table):
+- `users(id, email UNIQUE CHECK (email = lower(email)), password_hash, name, role IN ('ADMIN','USER'), avatar_url, created_at, updated_at)`
+- `events(id, name, capacity, organiser_id, category, description, venue, image_url, event_date, end_date, location, is_demo, is_published, base_price_cents, created_at)`
+- `seat_categories(id, event_id, name IN ('Platinum','Gold','Silver','General','Student'), price_cents, color, sort_order, created_at)`
+- `seats(id, event_id, seat_code, row_label, seat_number, seat_index, category_id, category_name, price_cents, is_disabled, created_at)`
+- `reservations(id, booking_code, event_id, user_id, seats, total_amount_cents, status IN ('held','confirmed','cancelled','expired'), expires_at, created_at, confirmed_at, cancelled_at)`
+- `reservation_seats(reservation_id, event_id, seat_id, status, expires_at, price_cents)` — protected by partial unique index `idx_reservation_seats_active_unique ON reservation_seats (seat_id) WHERE status IN ('held', 'confirmed')`
+- `idempotency_keys(user_id, key, reservation_id, response_json, created_at)`
+- `notifications(id, user_id, event_id, reservation_id, type, title, message, is_read, created_at)`
 
 ---
 
@@ -82,198 +70,65 @@ See `backend/.env.example`:
 
 | Variable | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
-| `DATABASE_URL` | Yes (app) | — | PostgreSQL connection string |
-| `TEST_DATABASE_URL` | No* | — | PostgreSQL connection string for `npm test` (*falls back to local `embedded-postgres` if unset) |
-| `JWT_SECRET` | Yes | — | HMAC secret for signing/verifying JWTs (app fails fast on startup if missing) |
-| `HOLD_TTL_SECONDS` | No | `120` | Hold expiration TTL in seconds |
-| `MAX_PER_HOLD` | No | `10` | Maximum seats allowed in a single hold request |
-| `BCRYPT_ROUNDS` | No | `10` | Bcrypt cost factor (set low like `4` in tests) |
-| `PORT` | No | `3000` | HTTP server port |
-| `SWEEPER_INTERVAL_MS` | No | `12000` | Background sweeper interval in ms |
-| `PG_POOL_MAX` | No | `25` | Maximum PostgreSQL pool connections |
-| `ADMIN_INVITE_CODE` | No | `""` | Optional secret required for `POST /auth/admin/signup` (disabled when blank) |
+| `DATABASE_URL` | Yes | — | PostgreSQL connection string |
+| `TEST_DATABASE_URL` | No* | — | PostgreSQL URL for `npm test` (*falls back to `embedded-postgres` if unset) |
+| `JWT_SECRET` | Yes | — | HMAC signing secret |
+| `HOLD_TTL_SECONDS` | No | `120` | Temporary hold lifetime in seconds (2 minutes) |
+| `MAX_PER_HOLD` | No | `10` | Maximum seats per hold request |
+| `BCRYPT_ROUNDS` | No | `10` | Bcrypt cost factor |
+| `PORT` | No | `3000` | HTTP port |
+| `SWEEPER_INTERVAL_MS` | No | `12000` | Housekeeping sweeper interval |
+| `PG_POOL_MAX` | No | `25` | PostgreSQL pool max size |
+| `ADMIN_INVITE_CODE` | No | `""` | Optional invite secret for `/api/auth/admin/signup` |
+| `CORS_ORIGIN` | No | `""` | Optional comma-separated allowed CORS origins |
+| `AUTH_RATE_LIMIT_MAX` | No | `500` | Auth requests per IP per 15-minute window |
 
 ---
 
-## Local Setup & Migrations
+## Local Setup, Seeding & Running
 
 ```bash
 cd backend
 cp .env.example .env
-# Edit backend/.env with your DATABASE_URL and JWT_SECRET
+# Edit backend/.env with DATABASE_URL and JWT_SECRET
 npm install
-npm run migrate   # optional; migrations also run automatically on startup
-npm run create-admin -- admin@example.com Password123 "Site Admin"
-npm run seed      # optional; idempotently seeds demo events (never runs on startup)
+npm run migrate                                     # optional; runs automatically on startup
+npm run create-admin -- admin@seatonce.demo AdminPass123! "SeatOnce Admin"
+npm run seed                                        # idempotently seeds 15 future-dated demo events
 npm start
 ```
 
-Open `http://localhost:3000` for the multi-page frontend UI.
+Open `http://localhost:3000`. Note: Normal signup (`POST /api/auth/signup`) always creates `role='USER'`. Demo seed events are flagged `is_demo = true` with future dates.
 
 ---
 
-## Testing & Load Testing
-
-### Automated Tests
-
-Runs Jest + Supertest against real PostgreSQL (`TEST_DATABASE_URL` if set, otherwise an isolated `embedded-postgres` PostgreSQL 16 instance):
+## Automated Tests & Verification
 
 ```bash
 cd backend
-npm test
-# or from repo root:
-npm test
-```
-
-### Load Test (`autocannon`)
-
-Run against a local or deployed URL (verifies throughput and checks `/events/:id/reconcile` for zero oversell afterward):
-
-```bash
-cd backend
+npm test                         # 11 Jest + Supertest suites against real PostgreSQL
+npm run verify                   # Live concurrency, idempotency, expiry & reconciliation proof
 npm run loadtest http://localhost:3000
-# or from repo root:
-npm run loadtest -- http://localhost:3000
-# or against Render:
-npm run loadtest https://your-service.onrender.com
-```
-
-Optional env overrides: `LOADTEST_CONNECTIONS` (default `25`), `LOADTEST_DURATION` (default `10`), `LOADTEST_CAPACITY` (default `200`).
-
----
-
-## How to Test the Guarantees
-
-Run the live concurrency and correctness proof script (`backend/scripts/verify.js`) against localhost (or pass a deployed `BASE_URL` argument):
-
-```bash
-cd backend
-npm run verify
-# or against a deployed URL:
-npm run verify https://your-service.onrender.com
-```
-
-Sample output observed against `http://127.0.0.1:3000`:
-
-```text
-> seatonce@1.0.0 verify
-> node scripts/verify.js
-
-Verifying SeatOnce guarantees against http://127.0.0.1:3000
-
-[PASS] 1. Oversell (cap=1, 100 concurrent users) — 1 created (201), 99 rejected (409)
-[PASS] 2. Oversell (cap=10, 60 mixed 1-3 seat holds) — 10/10 seats held across 6 holds
-[PASS] 3. Idempotency (20 parallel confirms, 422 reuse, 400 missing) — All 20 responses identical, reuse=422, missing=400
-[PASS] 4. Authorisation (RBAC + cross-user confirm/cancel/list) — USER admin calls=403, cross-user=404, A intact, B isolated
-[PASS] 5. Expiry (no sweeper, short TTL) — Expired after 0.5s: second user re-held seats, expired confirm=410
-[PASS] 6. Double cancel frees seats only once — Available=3 (capacity 5 - active_holds 2)
-[PASS] 7. Reconciliation across all created events — 6 events checked; /events/:id matches /reconcile and balanced=true
-
-Summary: PASS, PASS, PASS, PASS, PASS, PASS, PASS
-```
-
-You can also run the database invariant query directly against PostgreSQL (`psql "$DATABASE_URL" -f backend/scripts/invariant.sql`), which returns **0 rows** when every event satisfies `confirmed + active_held <= capacity`.
-
----
-
-## API Reference
-
-All endpoints except `/health`, `/auth/signup`, and `/auth/login` require `Authorization: Bearer <token>`.
-
-### `GET /health`
-```bash
-curl http://localhost:3000/health
-```
-
-### `POST /auth/signup`
-```bash
-curl -X POST http://localhost:3000/auth/signup \
-  -H "Content-Type: application/json" \
-  -d '{"email":"alice@example.com","password":"Password123","name":"Alice"}'
-```
-
-### `POST /auth/login`
-```bash
-curl -X POST http://localhost:3000/auth/login \
-  -H "Content-Type: application/json" \
-  -d '{"email":"alice@example.com","password":"Password123"}'
-```
-
-### `POST /events` *(ADMIN only)*
-```bash
-curl -X POST http://localhost:3000/events \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"City Bus 9AM","capacity":40}'
-```
-
-### `PATCH /events/:id` and `DELETE /events/:id` *(ADMIN + organizer only)*
-```bash
-curl -X PATCH http://localhost:3000/events/$EVENT_ID \
-  -H "Authorization: Bearer $ADMIN_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"City Bus 10AM","capacity":45}'
-
-curl -X DELETE http://localhost:3000/events/$EVENT_ID \
-  -H "Authorization: Bearer $ADMIN_TOKEN"
-```
-
-### `GET /admin/events` and `GET /admin/events/:id/reservations` *(ADMIN + organizer only)*
-```bash
-curl http://localhost:3000/admin/events -H "Authorization: Bearer $ADMIN_TOKEN"
-curl http://localhost:3000/admin/events/$EVENT_ID/reservations -H "Authorization: Bearer $ADMIN_TOKEN"
-```
-
-### `GET /events` and `GET /events/:id`
-```bash
-curl http://localhost:3000/events -H "Authorization: Bearer $TOKEN"
-curl http://localhost:3000/events/$EVENT_ID -H "Authorization: Bearer $TOKEN"
-```
-
-### `POST /events/:id/hold`
-```bash
-curl -X POST http://localhost:3000/events/$EVENT_ID/hold \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"seats":2}'
-```
-
-### `POST /holds/:id/confirm`
-Requires `Idempotency-Key` header:
-```bash
-curl -X POST http://localhost:3000/holds/$HOLD_ID/confirm \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Idempotency-Key: 550e8400-e29b-41d4-a716-446655440000"
-```
-
-### `POST /reservations/:id/cancel`
-```bash
-curl -X POST http://localhost:3000/reservations/$RESERVATION_ID/cancel \
-  -H "Authorization: Bearer $TOKEN"
-```
-
-### `GET /me/reservations`
-```bash
-curl http://localhost:3000/me/reservations -H "Authorization: Bearer $TOKEN"
-```
-
-### `GET /events/:id/reconcile`
-```bash
-curl http://localhost:3000/events/$EVENT_ID/reconcile -H "Authorization: Bearer $TOKEN"
 ```
 
 ---
 
-## Deploying to Render
+## API Reference (`/api/*`)
 
-This repository includes a `render.yaml` Blueprint for Render (1 Node.js Web Service + 1 Render PostgreSQL database).
+All `/api/*` endpoints except `/api/health`, `/api/auth/signup`, `/api/auth/login`, `/api/auth/admin/signup`, and `/api/auth/forgot-password` require `Authorization: Bearer <token>`. (Legacy root aliases such as `/events`, `/holds/:id/confirm`, `/me/reservations` are preserved for backward compatibility.)
 
-1. Push this private repository to GitHub/GitLab.
-2. In the Render Dashboard, click **New + -> Blueprint** and connect the repository.
-3. Render reads `render.yaml`, provisions `seatonce-db` (PostgreSQL) and `seatonce` (Web Service), generates `JWT_SECRET`, and injects `DATABASE_URL`.
-4. Alternatively, create a **PostgreSQL** instance and a **Web Service** manually (leave **Root Directory** empty so `../frontend` is accessible at runtime):
-   - **Build Command**: `cd backend && npm ci`
-   - **Start Command**: `cd backend && npm start`
-   - **Health Check Path**: `/health`
-   - **Environment Variables**: `DATABASE_URL`, `JWT_SECRET`, `NODE_ENV=production`, `HOLD_TTL_SECONDS=120`, `MAX_PER_HOLD=10`, `BCRYPT_ROUNDS=10`, `PG_POOL_MAX=25`.
-5. Migrations run automatically on startup before the HTTP server starts listening.
+- **Auth**: `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/forgot-password`, `GET /api/auth/me`
+- **Events**: `GET /api/events`, `GET /api/events/:id`, `POST /api/events` *(ADMIN)*, `PUT /api/events/:id` *(ADMIN)*, `PATCH /api/events/:id` *(ADMIN)*, `DELETE /api/events/:id` *(ADMIN)*, `POST /api/events/upload-image` *(ADMIN)*, `GET /api/events/:id/reconcile` *(ADMIN)*
+- **Seats & Reservations**: `GET /api/events/:id/seats`, `PATCH /api/events/:id/seats/:seatCode` *(ADMIN)*, `POST /api/events/:id/holds`, `GET /api/reservations/:id`, `POST /api/reservations/:id/confirm` *(requires `Idempotency-Key`)*, `POST /api/reservations/:id/cancel`
+- **User**: `GET /api/my/reservations`, `GET /api/my/profile`, `PATCH /api/my/profile`
+- **Notifications & Calendar**: `GET /api/notifications`, `POST /api/notifications/:id/read`, `POST /api/notifications/read-all`, `GET /api/calendar`
+- **Admin**: `GET /api/admin/dashboard`, `GET /api/admin/events`, `GET /api/admin/events/:id/reservations`, `GET /api/admin/bookings`, `GET /api/admin/customers`, `GET /api/admin/analytics`
+
+---
+
+## Render Deployment
+
+`render.yaml` provisions a PostgreSQL instance (`seatonce-db`) and Node.js web service (`seatonce`):
+- **Build Command**: `cd backend && npm ci`
+- **Start Command**: `cd backend && npm start`
+- **Health Check**: `/health`

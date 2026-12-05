@@ -3,43 +3,43 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>My bookings — SeatOnce</title>
+  <title>My Bookings — SeatOnce</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
-  <header id="navbar"></header>
+  <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+  <div class="app-shell">
+    <aside id="app-sidebar" class="app-sidebar"></aside>
+    <div class="app-main">
+      <header id="app-topbar" class="app-topbar"></header>
+      <main class="app-content">
+        <div class="page-header">
+          <div>
+            <h2 class="page-title">My bookings</h2>
+            <p class="page-subtitle">Manage active yellow holds, download confirmed passes, or inspect history.</p>
+          </div>
+          <a href="/events.html" class="btn btn-primary">Browse events</a>
+        </div>
 
-  <main class="container">
-    <div class="page-header">
-      <div>
-        <h1 class="page-title">My bookings</h1>
-        <p class="page-subtitle">Manage your active holds, confirmed tickets, and past reservations.</p>
-      </div>
-      <a href="/events.html" class="btn btn-secondary">Browse events</a>
+        <div class="tabs" role="tablist" aria-label="Booking status filter">
+          <button id="tab-held" type="button" role="tab" class="tab-btn active" aria-selected="true" data-tab="held">
+            Active holds (0)
+          </button>
+          <button id="tab-confirmed" type="button" role="tab" class="tab-btn" aria-selected="false" data-tab="confirmed">
+            Bookings (0)
+          </button>
+          <button id="tab-history" type="button" role="tab" class="tab-btn" aria-selected="false" data-tab="history">
+            History (0)
+          </button>
+        </div>
+
+        <section id="bookings-list" class="booking-list" aria-live="polite"></section>
+      </main>
     </div>
-
-    <div class="tabs" role="tablist" aria-label="Reservation status filter">
-      <button id="tab-held" type="button" role="tab" class="tab-btn active" aria-selected="true">
-        Active holds (0)
-      </button>
-      <button id="tab-confirmed" type="button" role="tab" class="tab-btn" aria-selected="false">
-        Bookings (0)
-      </button>
-      <button id="tab-history" type="button" role="tab" class="tab-btn" aria-selected="false">
-        History (0)
-      </button>
-    </div>
-
-    <section id="bookings-list" class="stack-md" aria-live="polite"></section>
-  </main>
-
-  <footer class="site-footer">
-    <div class="container">SeatOnce</div>
-  </footer>
-
+  </div>
   <script type="module" src="/js/my-bookings.js"></script>
 </body>
 </html>

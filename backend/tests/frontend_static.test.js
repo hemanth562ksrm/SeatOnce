@@ -23,6 +23,10 @@ describe('Static frontend delivery', () => {
       ['/signup', 'Create account'],
       ['/signup.html', 'Create account'],
       ['/events.html', 'Events'],
+      ['/dashboard', 'User Dashboard'],
+      ['/dashboard.html', 'User Dashboard'],
+      ['/calendar', 'Event Calendar'],
+      ['/calendar.html', 'Event Calendar'],
       ['/event?id=123', 'Choose your seats'],
       ['/event.html', 'Choose your seats'],
       ['/create-event', 'Create event'],
@@ -31,6 +35,8 @@ describe('Static frontend delivery', () => {
       ['/my-bookings.html', 'My bookings'],
       ['/admin', 'Admin dashboard'],
       ['/admin.html', 'Admin dashboard'],
+      ['/admin/dashboard', 'Admin dashboard'],
+      ['/admin/dashboard.html', 'Admin dashboard'],
     ];
 
     for (const [route, expectedText] of pages) {
@@ -63,6 +69,8 @@ describe('Static frontend delivery', () => {
       '/js/api.js',
       '/js/auth.js',
       '/js/ui.js',
+      '/js/charts.js',
+      '/js/calendar.js',
       '/js/countdown.js',
       '/js/index.js',
       '/js/login.js',

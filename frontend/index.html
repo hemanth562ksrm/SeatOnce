@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>SeatOnce — Exact-Capacity Event Booking</title>
+  <title>SeatOnce — Event Booking &amp; Management Platform</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
@@ -14,12 +14,13 @@
 
   <main class="container">
     <section class="hero">
+      <span class="badge badge-orange" style="margin-bottom: 14px;">PostgreSQL Transactional Seat Locking</span>
       <h1 class="hero-title">Book limited-capacity seats with zero oversell.</h1>
       <p class="hero-sub">
-        SeatOnce reserves the exact seats that exist for concerts, buses, and workshops. Every seat hold is backed by atomic database locks and automatic expiry, so confirmed bookings always reconcile to the seat.
+        SeatOnce is an event booking and organizer management platform. Select exact seats from interactive venue maps, hold them for 2 minutes under atomic row locks, confirm idempotently, and manage every event in real time.
       </p>
       <div class="hero-actions">
-        <a href="/signup.html" class="btn btn-hero-light">Sign up</a>
+        <a href="/signup.html" class="btn btn-hero-light">Create account</a>
         <a href="/login.html" class="btn btn-hero-outline">Log in</a>
       </div>
     </section>
@@ -27,30 +28,30 @@
     <section class="steps-grid" aria-label="How SeatOnce works">
       <article class="card">
         <span class="step-num">1</span>
-        <h2 class="card-title">Hold your seats</h2>
+        <h2 class="card-title">Discover Events &amp; Categories</h2>
         <p class="muted small">
-          Pick 1 to 10 available seats. SeatOnce locks the event row and reserves your seats immediately under high concurrency.
+          Filter live events across Music, Sports, Technology, Education, Food, Culture, Art, and Business with derived seat counts.
         </p>
       </article>
       <article class="card">
         <span class="step-num">2</span>
-        <h2 class="card-title">Confirm within 2 minutes</h2>
+        <h2 class="card-title">Interactive Seat Selection</h2>
         <p class="muted small">
-          Your live server-synced countdown shows exactly how long your hold remains active before seats return to the pool.
+          Pick exact seats across Platinum, Gold, Silver, General, or Student tiers. Active holds glow yellow with a synced 2-minute countdown.
         </p>
       </article>
       <article class="card">
         <span class="step-num">3</span>
-        <h2 class="card-title">Seats are yours, never oversold</h2>
+        <h2 class="card-title">Instant Tickets &amp; Analytics</h2>
         <p class="muted small">
-          Idempotent confirmation guarantees retries never double-book, and live reconciliation proves every seat is accounted for.
+          Download confirmed booking passes immediately, while organizers track capacity, bookings, and real-time analytics dashboards.
         </p>
       </article>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="container">SeatOnce — Concurrency-safe event booking</div>
+    <div class="container">SeatOnce — Event Booking &amp; Management Platform</div>
   </footer>
 
   <script type="module" src="/js/index.js"></script>

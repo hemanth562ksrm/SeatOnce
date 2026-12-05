@@ -1,98 +1,110 @@
 import { apiRequest } from './api.js';
-import { requireAdmin, renderNavbar } from './auth.js';
-import { isValidHttpUrl, setButtonLoading, showToast, svgIcon } from './ui.js';
+import { getUser, requireAdmin, renderAppShell } from './auth.js';
+import { applyEventImage, isValidHttpUrl, setButtonLoading, showToast } from './ui.js';
 
 if (!requireAdmin()) {
   throw new Error('Forbidden');
 }
 
-renderNavbar('create-event');
+renderAppShell({
+  activeKey: 'add-event',
+  pageTitle: 'Create Event',
+  welcomeSubtitle: `Organizing as ${getUser()?.name || 'Admin'}`,
+});
 
 const form = document.getElementById('create-event-form');
-const nameInput = document.getElementById('event-name');
-const capacityInput = document.getElementById('event-capacity');
-const dateInput = document.getElementById('event-date');
-const locationInput = document.getElementById('event-location');
-const imageInput = document.getElementById('event-image-url');
-const submitBtn = document.getElementById('create-event-submit');
-const alertBox = document.getElementById('create-alert');
+const nameInput = document.getElementById('ce-name');
+const catInput = document.getElementById('ce-category');
+const capInput = document.getElementById('ce-capacity');
+const priceInput = document.getElementById('ce-price');
+const locInput = document.getElementById('ce-location');
+const venueInput = document.getElementById('ce-venue');
+const dateInput = document.getElementById('ce-date');
+const endDateInput = document.getElementById('ce-end-date');
+const descInput = document.getElementById('ce-description');
+const imageInput = document.getElementById('ce-image');
+const fileInput = document.getElementById('ce-image-file');
+const previewImg = document.getElementById('ce-preview');
+const submitBtn = document.getElementById('ce-submit');
+const alertBox = document.getElementById('ce-alert');
 
-const nameError = document.getElementById('event-name-error');
-const capacityError = document.getElementById('event-capacity-error');
-const dateError = document.getElementById('event-date-error');
-const locationError = document.getElementById('event-location-error');
-const imageError = document.getElementById('event-image-error');
+imageInput.addEventListener('input', () => {
+  const val = imageInput.value.trim();
+  applyEventImage(previewImg, isValidHttpUrl(val) ? val : '', nameInput.value.trim());
+});
 
-function setFieldError(input, errEl, msg) {
-  if (!msg) {
-    input.removeAttribute('aria-invalid');
-    errEl.textContent = '';
-    errEl.classList.add('hidden');
+fileInput.addEventListener('change', async () => {
+  const file = fileInput.files?.[0];
+  if (!file) return;
+  if (file.size > 2 * 1024 * 1024) {
+    showToast('Image must be <= 2 MB.', 'error');
     return;
   }
-  input.setAttribute('aria-invalid', 'true');
-  errEl.textContent = '';
-  errEl.appendChild(
-    svgIcon('M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', { size: 16 })
-  );
-  errEl.appendChild(document.createTextNode(msg));
-  errEl.classList.remove('hidden');
-}
-
-function setFormAlert(msg) {
-  if (!msg) {
-    alertBox.textContent = '';
-    alertBox.classList.add('hidden');
-    return;
-  }
-  alertBox.textContent = '';
-  alertBox.appendChild(
-    svgIcon('M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', { size: 16 })
-  );
-  alertBox.appendChild(document.createTextNode(msg));
-  alertBox.classList.remove('hidden');
-}
+  const reader = new FileReader();
+  reader.onload = async () => {
+    try {
+      const uploaded = await apiRequest('/api/events/upload-image', {
+        method: 'POST',
+        body: JSON.stringify({ filename: file.name, dataUrl: reader.result }),
+      });
+      imageInput.value = uploaded.image_url;
+      applyEventImage(previewImg, uploaded.image_url, nameInput.value.trim());
+      showToast('Image uploaded!', 'success');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+  reader.readAsDataURL(file);
+});
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  setFormAlert('');
+  alertBox.classList.add('hidden');
 
   const name = nameInput.value.trim();
-  const rawCap = capacityInput.value.trim();
-  const capacity = Number(rawCap);
-  const rawDate = dateInput.value.trim();
-  const location = locationInput.value.trim();
+  const capacity = Number(capInput.value);
+  const priceRupees = Number(priceInput.value || 0);
+  const basePriceCents = Math.max(0, Math.round(priceRupees * 100));
   const imageUrl = imageInput.value.trim();
 
-  const nameValid = name.length >= 3 && name.length <= 100;
-  const capValid = rawCap !== '' && Number.isInteger(capacity) && capacity >= 1 && capacity <= 100000;
-  const dateValid = !rawDate || !Number.isNaN(Date.parse(rawDate));
-  const locValid = !location || (location.length >= 2 && location.length <= 120);
-  const imageValid = !imageUrl || isValidHttpUrl(imageUrl);
-
-  setFieldError(nameInput, nameError, nameValid ? '' : 'Event name must be between 3 and 100 characters.');
-  setFieldError(capacityInput, capacityError, capValid ? '' : 'Capacity must be an integer between 1 and 100,000.');
-  setFieldError(dateInput, dateError, dateValid ? '' : 'Enter a valid date and time.');
-  setFieldError(locationInput, locationError, locValid ? '' : 'Location must be between 2 and 120 characters.');
-  setFieldError(imageInput, imageError, imageValid ? '' : 'Image URL must start with http:// or https://.');
-
-  if (!nameValid || !capValid || !dateValid || !locValid || !imageValid) return;
-
-  const payload = { name, capacity };
-  if (rawDate) payload.event_date = new Date(rawDate).toISOString();
-  if (location) payload.location = location;
-  if (imageUrl) payload.image_url = imageUrl;
+  if (name.length < 3) {
+    alertBox.textContent = 'Event name must be at least 3 characters.';
+    alertBox.classList.remove('hidden');
+    return;
+  }
+  if (!Number.isInteger(capacity) || capacity < 1 || capacity > 100000) {
+    alertBox.textContent = 'Capacity must be an integer between 1 and 100,000.';
+    alertBox.classList.remove('hidden');
+    return;
+  }
+  if (imageUrl && !isValidHttpUrl(imageUrl)) {
+    alertBox.textContent = 'Image URL must start with http://, https://, or /images/.';
+    alertBox.classList.remove('hidden');
+    return;
+  }
 
   setButtonLoading(submitBtn, true, 'Creating...');
   try {
-    await apiRequest('/events', {
+    const ev = await apiRequest('/api/events', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        name,
+        capacity,
+        category: catInput.value,
+        location: locInput.value.trim() || null,
+        venue: venueInput.value.trim() || null,
+        description: descInput.value.trim() || null,
+        image_url: imageUrl || null,
+        event_date: dateInput.value ? new Date(dateInput.value).toISOString() : null,
+        end_date: endDateInput.value ? new Date(endDateInput.value).toISOString() : null,
+        base_price_cents: basePriceCents,
+      }),
     });
-    window.location.replace('/admin.html');
+    showToast(`Event "${ev.name}" created!`, 'success');
+    window.location.href = `/event.html?id=${encodeURIComponent(ev.id)}`;
   } catch (err) {
-    setFormAlert(err.message);
-    showToast(err.message, 'error');
+    alertBox.textContent = err.message;
+    alertBox.classList.remove('hidden');
     setButtonLoading(submitBtn, false);
   }
 });

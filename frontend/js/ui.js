@@ -101,45 +101,36 @@ export function showToast(message, type = 'success') {
   );
 
   container.appendChild(toast);
-  setTimeout(() => {
-    if (toast.parentNode) toast.remove();
-  }, 4000);
+  setTimeout(() => toast.remove(), 4500);
 }
 
-export function setButtonLoading(btn, isLoading, loadingText = 'Working...') {
-  if (!btn) return;
-  if (isLoading) {
-    if (!btn.dataset.originalText) {
-      btn.dataset.originalText = btn.textContent;
-    }
-    btn.disabled = true;
-    btn.textContent = '';
-    btn.appendChild(el('span', { className: 'spinner', 'aria-hidden': 'true' }));
-    btn.appendChild(document.createTextNode(loadingText));
+export function setButtonLoading(button, loading, loadingLabel = 'Working...') {
+  if (!button) return;
+  if (loading) {
+    button.dataset.origText = button.textContent;
+    button.disabled = true;
+    button.textContent = '';
+    button.append(el('span', { className: 'spinner', 'aria-hidden': 'true' }), el('span', { text: loadingLabel }));
   } else {
-    btn.disabled = false;
-    btn.textContent = btn.dataset.originalText || btn.textContent;
+    button.disabled = false;
+    button.textContent = button.dataset.origText || button.textContent;
   }
 }
 
 export function confirmDialog({
-  title = 'Please confirm',
+  title,
   message,
   confirmText = 'Confirm',
-  cancelText = 'Keep it',
-  danger = true,
+  cancelText = 'Cancel',
+  danger = false,
 }) {
   return new Promise((resolve) => {
     const previouslyFocused = document.activeElement;
 
-    const cancelBtn = el('button', {
-      type: 'button',
-      className: 'btn btn-secondary',
-      text: cancelText,
-    });
+    const cancelBtn = el('button', { type: 'button', className: 'btn btn-secondary', text: cancelText });
     const confirmBtn = el('button', {
       type: 'button',
-      className: `btn ${danger ? 'btn-danger' : 'btn-primary'}`,
+      className: danger ? 'btn btn-danger' : 'btn btn-primary',
       text: confirmText,
     });
 
@@ -149,12 +140,11 @@ export function confirmDialog({
         className: 'modal-dialog',
         role: 'dialog',
         'aria-modal': 'true',
-        'aria-labelledby': 'modal-title',
-        'aria-describedby': 'modal-desc',
+        'aria-labelledby': 'confirm-dialog-title',
       },
       [
-        el('h2', { id: 'modal-title', className: 'card-title', text: title }),
-        el('p', { id: 'modal-desc', className: 'muted', text: message }),
+        el('h2', { id: 'confirm-dialog-title', className: 'card-title', text: title }),
+        el('p', { className: 'muted small', style: 'margin-top: 10px;', text: message }),
         el('div', { className: 'modal-actions' }, [cancelBtn, confirmBtn]),
       ]
     );
@@ -174,9 +164,7 @@ export function confirmDialog({
       if (e.key === 'Escape') {
         e.preventDefault();
         close(false);
-        return;
-      }
-      if (e.key === 'Tab') {
+      } else if (e.key === 'Tab') {
         const focusables = [cancelBtn, confirmBtn];
         const idx = focusables.indexOf(document.activeElement);
         if (e.shiftKey) {
@@ -245,6 +233,9 @@ export const FALLBACK_EVENT_IMAGE = '/images/event-fallback.svg';
 export function isValidHttpUrl(value) {
   if (!value) return true;
   if (value.length > 500) return false;
+  if (/^\/(images|uploads)\/[a-zA-Z0-9._/-]+$/.test(value) && !value.includes('..')) {
+    return true;
+  }
   try {
     const parsed = new URL(value);
     return parsed.protocol === 'http:' || parsed.protocol === 'https:';
@@ -283,6 +274,12 @@ export function formatEventDate(dateIso) {
   }).format(d);
 }
 
+export function formatCurrency(cents) {
+  const num = Number(cents || 0);
+  if (num <= 0) return 'Free';
+  return `₹${(num / 100).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+}
+
 export async function copyText(text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -290,4 +287,154 @@ export async function copyText(text) {
   } catch {
     showToast('Copy failed — select and copy manually', 'error');
   }
+}
+
+function escapeHtml(value) {
+  return String(value || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+export function downloadBookingTicket(booking, user = null) {
+  const code = booking.booking_code || `SO-${String(booking.id || '').slice(0, 8).toUpperCase()}`;
+  const seatsText = Array.isArray(booking.seat_ids) && booking.seat_ids.length
+    ? booking.seat_ids.join(', ')
+    : `${booking.seats} seat(s)`;
+  const holder = booking.customer_name || user?.name || user?.email || 'Attendee';
+  const eventTitle = booking.event_name || 'SeatOnce Event';
+  const venueText = [booking.venue, booking.location].filter(Boolean).join(', ') || 'Venue TBA';
+  const dateText = formatEventDate(booking.event_date);
+  const amountText = formatCurrency(booking.total_amount_cents || 0);
+
+  const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>SeatOnce Ticket — ${escapeHtml(code)}</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f5f7fb; color: #0f172a; margin: 0; padding: 32px; }
+  .ticket { max-width: 680px; margin: 0 auto; background: #fff; border: 2px solid #e5e9f2; border-radius: 18px; overflow: hidden; box-shadow: 0 10px 26px rgba(15,23,42,0.08); }
+  .head { background: #0f172a; color: #fff; padding: 24px 28px; display: flex; justify-content: space-between; align-items: center; }
+  .brand { font-size: 22px; font-weight: 800; color: #F47B35; }
+  .code { font-family: monospace; font-size: 16px; background: rgba(244,123,53,0.18); color: #fed7aa; padding: 6px 12px; border-radius: 8px; }
+  .body { padding: 26px 28px; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 18px; }
+  .cell { background: #f8fafc; border: 1px solid #e5e9f2; border-radius: 10px; padding: 12px 14px; }
+  .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: #64748b; font-weight: 700; }
+  .val { font-size: 15px; font-weight: 700; margin-top: 4px; color: #0f172a; }
+  .foot { padding: 16px 28px; background: #fff2ea; border-top: 1px dashed #F47B35; font-size: 12px; color: #9a3412; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+</style>
+</head>
+<body>
+  <div class="ticket">
+    <div class="head">
+      <div>
+        <div class="brand">SeatOnce</div>
+        <div style="font-size:13px; color:#cbd5e1; margin-top:4px;">Confirmed Reservation Pass</div>
+      </div>
+      <div class="code">${escapeHtml(code)}</div>
+    </div>
+    <div class="body">
+      <h1 style="margin:0; font-size:22px;">${escapeHtml(eventTitle)}</h1>
+      <div class="grid">
+        <div class="cell"><div class="label">Attendee</div><div class="val">${escapeHtml(holder)}</div></div>
+        <div class="cell"><div class="label">Seats</div><div class="val">${escapeHtml(seatsText)}</div></div>
+        <div class="cell"><div class="label">Date &amp; Time</div><div class="val">${escapeHtml(dateText)}</div></div>
+        <div class="cell"><div class="label">Venue &amp; Location</div><div class="val">${escapeHtml(venueText)}</div></div>
+        <div class="cell"><div class="label">Booking Value</div><div class="val">${escapeHtml(amountText)}</div></div>
+        <div class="cell"><div class="label">Reservation ID</div><div class="val" style="font-family:monospace; font-size:12px;">${escapeHtml(booking.id)}</div></div>
+      </div>
+    </div>
+    <div class="foot">
+      <span>Status: CONFIRMED</span>
+      <span>Booking value recorded in database; online payment gateway is not connected.</span>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `SeatOnce-Ticket-${code}.html`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  showToast(`Downloaded ticket ${code}`, 'success');
+}
+
+export function openBookingDetailModal(booking, user = null) {
+  const code = booking.booking_code || `SO-${String(booking.id || '').slice(0, 8).toUpperCase()}`;
+  const closeBtn = el('button', { type: 'button', className: 'btn btn-secondary', text: 'Close' });
+  const downloadBtn =
+    booking.status === 'confirmed'
+      ? el('button', {
+          type: 'button',
+          className: 'btn btn-primary',
+          text: 'Download Ticket',
+          onClick: () => downloadBookingTicket(booking, user),
+        })
+      : null;
+
+  const dialog = el(
+    'div',
+    { className: 'modal-dialog', role: 'dialog', 'aria-modal': 'true' },
+    [
+      el('div', { className: 'event-card-top' }, [
+        el('h2', { className: 'card-title', text: booking.event_name || 'Reservation Details' }),
+        el('span', { className: 'badge badge-orange mono', text: code }),
+      ]),
+      el('div', { className: 'stack-sm', style: 'margin-top: 14px;' }, [
+        el('div', { className: 'small' }, [
+          el('strong', { text: 'Status: ' }),
+          el('span', { text: String(booking.status || '').toUpperCase() }),
+        ]),
+        booking.customer_name
+          ? el('div', { className: 'small' }, [
+              el('strong', { text: 'Customer: ' }),
+              el('span', { text: `${booking.customer_name} (${booking.customer_email || ''})` }),
+            ])
+          : null,
+        el('div', { className: 'small' }, [
+          el('strong', { text: 'Date: ' }),
+          el('span', { text: formatEventDate(booking.event_date) }),
+        ]),
+        el('div', { className: 'small' }, [
+          el('strong', { text: 'Venue: ' }),
+          el('span', { text: [booking.venue, booking.location].filter(Boolean).join(', ') || 'TBA' }),
+        ]),
+        el('div', { className: 'small' }, [
+          el('strong', { text: 'Seats: ' }),
+          el('span', {
+            className: 'mono',
+            text:
+              Array.isArray(booking.seat_ids) && booking.seat_ids.length
+                ? booking.seat_ids.join(', ')
+                : `${booking.seats} seat(s)`,
+          }),
+        ]),
+        el('div', { className: 'small' }, [
+          el('strong', { text: 'Total Booking Value: ' }),
+          el('span', { text: formatCurrency(booking.total_amount_cents || 0) }),
+        ]),
+        el('div', { className: 'small muted mono' }, [
+          el('strong', { text: 'Reservation UUID: ' }),
+          el('span', { text: booking.id }),
+        ]),
+      ]),
+      el('div', { className: 'modal-actions' }, [downloadBtn, closeBtn]),
+    ]
+  );
+
+  const backdrop = el('div', { className: 'modal-backdrop' }, dialog);
+  const close = () => backdrop.remove();
+  closeBtn.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+  document.body.appendChild(backdrop);
 }

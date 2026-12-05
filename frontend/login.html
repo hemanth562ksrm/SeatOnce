@@ -6,7 +6,7 @@
   <title>Log in — SeatOnce</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
@@ -15,11 +15,11 @@
   <main class="container">
     <section class="card auth-wrap">
       <h1 class="page-title">Log in</h1>
-      <p class="page-subtitle">Access live events, holds, and your bookings.</p>
+      <p class="page-subtitle">Access live events, seat maps, bookings, and event management.</p>
 
       <div id="login-alert" class="form-alert hidden" role="alert" style="margin-top: 16px;"></div>
 
-      <form id="login-form" class="form-grid" style="margin-top: 24px;" novalidate>
+      <form id="login-form" class="form-grid" style="margin-top: 22px;" novalidate>
         <div class="field">
           <label for="login-email">Email</label>
           <input id="login-email" class="input" type="email" required autocomplete="email" placeholder="you@example.com" />
@@ -33,17 +33,39 @@
           <div id="login-password-error" class="field-error hidden"></div>
         </div>
 
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+          <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer;">
+            <input id="login-remember" type="checkbox" />
+            <span>Remember me (7 days)</span>
+          </label>
+          <button id="forgot-toggle" type="button" class="btn btn-ghost btn-sm" style="padding: 4px 8px;">
+            Forgot password?
+          </button>
+        </div>
+
         <button id="login-submit" type="submit" class="btn btn-primary">Log in</button>
       </form>
 
-      <p class="small muted" style="margin-top: 16px;">
+      <div id="forgot-panel" class="form-info-box stack-sm hidden" style="margin-top: 18px;">
+        <strong>Password recovery</strong>
+        <p class="small" style="margin: 0;">
+          Enter your account email to check recovery availability in this SeatOnce environment.
+        </p>
+        <div style="display: flex; gap: 8px; margin-top: 8px;">
+          <input id="forgot-email" class="input" type="email" placeholder="you@example.com" />
+          <button id="forgot-submit" type="button" class="btn btn-secondary btn-sm">Check</button>
+        </div>
+        <div id="forgot-result" class="small"></div>
+      </div>
+
+      <p class="small muted" style="margin-top: 18px;">
         Need an account? <a href="/signup.html">Sign up</a>
       </p>
     </section>
   </main>
 
   <footer class="site-footer">
-    <div class="container">SeatOnce</div>
+    <div class="container">SeatOnce — Concurrency-safe event booking platform</div>
   </footer>
 
   <script type="module" src="/js/login.js"></script>
