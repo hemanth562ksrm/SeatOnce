@@ -15,3 +15,5 @@ Thumbs.db
 *.log
 frontend/uploads/*
 !frontend/uploads/.gitkeep
+.env.*
+!.env.example
