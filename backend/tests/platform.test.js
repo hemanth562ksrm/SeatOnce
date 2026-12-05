@@ -267,7 +267,7 @@ describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar
     // verifyDatabaseConnection succeeds on active Postgres pool
     await expect(verifyDatabaseConnection(pool, process.env.TEST_DATABASE_URL)).resolves.toBeUndefined();
 
-    // shouldUseSsl handles production Render DB URLs vs localhost
+    // shouldUseSsl handles production and local remote Render DB URLs vs localhost
     const prevEnv = process.env.NODE_ENV;
     const prevSsl = process.env.PG_SSL;
     try {
@@ -276,6 +276,12 @@ describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar
       expect(shouldUseSsl('postgres://seatonce:pass@dpg-abc-a/seatonce')).toBe(true);
       expect(shouldUseSsl('postgres://seatonce:pass@dpg-abc-a.singapore-postgres.render.com/seatonce')).toBe(true);
       expect(shouldUseSsl('postgres://postgres:password@localhost:5432/seatonce')).toBe(false);
+
+      // Even in development (e.g. local CLI against Render External DB URL), remote hosts use SSL unless disabled
+      process.env.NODE_ENV = 'development';
+      expect(shouldUseSsl('postgres://seatonce:pass@dpg-abc-a.singapore-postgres.render.com/seatonce')).toBe(true);
+      expect(shouldUseSsl('postgres://seatonce:pass@dpg-abc-a.singapore-postgres.render.com/seatonce?sslmode=disable')).toBe(false);
+      expect(shouldUseSsl('postgres://postgres:password@127.0.0.1:54340/seatonce_live')).toBe(false);
     } finally {
       process.env.NODE_ENV = prevEnv;
       if (prevSsl !== undefined) process.env.PG_SSL = prevSsl;

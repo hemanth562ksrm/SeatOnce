@@ -6,10 +6,14 @@ function shouldUseSsl(connectionString) {
   if (!connectionString) return false;
   try {
     const url = new URL(connectionString);
+    const sslmode = (url.searchParams.get('sslmode') || '').toLowerCase();
+    if (sslmode === 'disable') return false;
+    if (sslmode === 'require' || sslmode === 'no-verify' || sslmode === 'verify-ca' || sslmode === 'verify-full') {
+      return true;
+    }
     const host = url.hostname.toLowerCase();
     const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-    if (url.searchParams.get('sslmode') === 'require') return true;
-    return !isLocal && process.env.NODE_ENV === 'production';
+    return !isLocal;
   } catch {
     return false;
   }
