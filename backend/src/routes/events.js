@@ -14,6 +14,7 @@ const {
 const {
   updateEventForOrganiser,
   deleteEventForOrganiser,
+  updateSeatCategoriesForOrganiser,
 } = require('../services/adminService');
 const { requireRole } = require('../middleware/auth');
 const { AppError } = require('../middleware/errorHandler');
@@ -393,6 +394,12 @@ function createEventsRouter(pool, config) {
       if (!event) {
         throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
       }
+      if (
+        event.is_published === false &&
+        (req.user.role !== 'ADMIN' || event.organiser_id !== req.user.id)
+      ) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
       return res.status(200).json(event);
     } catch (err) {
       return next(err);
@@ -402,6 +409,14 @@ function createEventsRouter(pool, config) {
   router.get('/events/:id/seats', async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
+      const event = await getEventAvailability(pool, eventId);
+      if (
+        !event ||
+        (event.is_published === false &&
+          (req.user.role !== 'ADMIN' || event.organiser_id !== req.user.id))
+      ) {
+        throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+      }
       const category = typeof req.query.category === 'string' && req.query.category !== 'All'
         ? req.query.category
         : null;
@@ -418,6 +433,26 @@ function createEventsRouter(pool, config) {
         max_per_hold: config.maxPerHold,
         hold_ttl_seconds: config.holdTtlSeconds,
       });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.put('/events/:id/seat-categories', requireRole('ADMIN'), async (req, res, next) => {
+    try {
+      const eventId = uuidSchema.parse(req.params.id);
+      const { seat_tiers } = z
+        .object({
+          seat_tiers: z.array(seatTierSchema).min(1, 'Provide at least one seat category').max(5),
+        })
+        .parse(req.body);
+
+      const updated = await updateSeatCategoriesForOrganiser(pool, {
+        eventId,
+        organiserId: req.user.id,
+        seatTiers: seat_tiers,
+      });
+      return res.status(200).json(updated);
     } catch (err) {
       return next(err);
     }

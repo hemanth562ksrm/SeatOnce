@@ -8,6 +8,8 @@ const {
   listOrganiserBookings,
   listOrganiserCustomers,
   getOrganiserAnalytics,
+  cancelReservationForOrganiser,
+  listPlatformUsersWithStats,
 } = require('../services/adminService');
 
 const uuidSchema = z.string().uuid('Invalid event ID');
@@ -86,6 +88,33 @@ function createAdminRouter(pool) {
       return next(err);
     }
   });
+
+  router.get('/admin/users', async (req, res, next) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : null;
+      const role = req.query.role === 'ADMIN' || req.query.role === 'USER' ? req.query.role : null;
+      const data = await listPlatformUsersWithStats(pool, { q, role });
+      return res.status(200).json(data);
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  async function handleAdminCancel(req, res, next) {
+    try {
+      const reservationId = uuidSchema.parse(req.params.id);
+      const updated = await cancelReservationForOrganiser(pool, {
+        reservationId,
+        organiserId: req.user.id,
+      });
+      return res.status(200).json(updated);
+    } catch (err) {
+      return next(err);
+    }
+  }
+
+  router.post('/admin/bookings/:id/cancel', handleAdminCancel);
+  router.post('/admin/reservations/:id/cancel', handleAdminCancel);
 
   router.get('/admin/analytics', async (req, res, next) => {
     try {

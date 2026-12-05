@@ -243,4 +243,104 @@ describe('Role-based access control (ADMIN vs USER) and organizer ownership', ()
       .set('Authorization', `Bearer ${forgedToken}`);
     expect(res.status).toBe(401);
   });
+
+  test('Complete RBAC matrix: admin seat/category/booking/user management vs user isolation', async () => {
+    const adminA = await signupAdmin(app, pool, 1, 'rbacadminA');
+    const adminB = await signupAdmin(app, pool, 2, 'rbacadminB');
+    const userA = await signupUser(app, 1, 'rbacuserA');
+    const userB = await signupUser(app, 2, 'rbacuserB');
+
+    const event = await createEvent(app, adminA.token, 'RBAC Arena', 12);
+
+    // Unauthenticated blocked everywhere
+    expect((await request(app).get('/api/admin/users')).status).toBe(401);
+    expect((await request(app).get('/api/admin/dashboard')).status).toBe(401);
+
+    // USER is forbidden (403) from all admin & organizer endpoints
+    expect((await request(app).get('/api/admin/users').set('Authorization', `Bearer ${userA.token}`)).status).toBe(403);
+    expect((await request(app).get('/api/admin/customers').set('Authorization', `Bearer ${userA.token}`)).status).toBe(403);
+    expect((await request(app).get('/api/admin/bookings').set('Authorization', `Bearer ${userA.token}`)).status).toBe(403);
+    expect((await request(app).get('/api/admin/analytics').set('Authorization', `Bearer ${userA.token}`)).status).toBe(403);
+    expect(
+      (await request(app)
+        .patch(`/api/events/${event.id}/seats/A1`)
+        .set('Authorization', `Bearer ${userA.token}`)
+        .send({ is_disabled: true })).status
+    ).toBe(403);
+    expect(
+      (await request(app)
+        .put(`/api/events/${event.id}/seat-categories`)
+        .set('Authorization', `Bearer ${userA.token}`)
+        .send({ seat_tiers: [{ name: 'Platinum', price_cents: 50000 }] })).status
+    ).toBe(403);
+    expect(
+      (await request(app)
+        .post('/api/events/upload-image')
+        .set('Authorization', `Bearer ${userA.token}`)
+        .send({ dataUrl: 'data:image/png;base64,AA==' })).status
+    ).toBe(403);
+
+    // Admin A updates seat categories & disables seat B2; Admin B gets 403
+    const catOk = await request(app)
+      .put(`/api/events/${event.id}/seat-categories`)
+      .set('Authorization', `Bearer ${adminA.token}`)
+      .send({
+        seat_tiers: [
+          { name: 'Platinum', price_cents: 250000 },
+          { name: 'General', price_cents: 100000 },
+        ],
+      });
+    expect(catOk.status).toBe(200);
+    expect(catOk.body.seat_categories).toHaveLength(2);
+
+    const catForbidden = await request(app)
+      .put(`/api/events/${event.id}/seat-categories`)
+      .set('Authorization', `Bearer ${adminB.token}`)
+      .send({ seat_tiers: [{ name: 'General', price_cents: 500 }] });
+    expect(catForbidden.status).toBe(403);
+
+    // User A holds & confirms seat A1
+    const holdA = await request(app)
+      .post(`/api/events/${event.id}/holds`)
+      .set('Authorization', `Bearer ${userA.token}`)
+      .send({ seat_ids: ['A1'] });
+    expect(holdA.status).toBe(201);
+
+    await request(app)
+      .post(`/api/reservations/${holdA.body.id}/confirm`)
+      .set('Authorization', `Bearer ${userA.token}`)
+      .set('Idempotency-Key', 'rbac-confirm-1');
+
+    // User B cannot view, confirm, or cancel User A's booking
+    expect((await request(app).get(`/api/reservations/${holdA.body.id}`).set('Authorization', `Bearer ${userB.token}`)).status).toBe(404);
+    expect((await request(app).post(`/api/reservations/${holdA.body.id}/cancel`).set('Authorization', `Bearer ${userB.token}`)).status).toBe(404);
+
+    // Admin B cannot cancel booking on Admin A's event; USER cannot call admin cancel
+    expect((await request(app).post(`/api/admin/bookings/${holdA.body.id}/cancel`).set('Authorization', `Bearer ${userA.token}`)).status).toBe(403);
+    expect((await request(app).post(`/api/admin/bookings/${holdA.body.id}/cancel`).set('Authorization', `Bearer ${adminB.token}`)).status).toBe(403);
+
+    // Admin A cancels booking on Admin A's event -> succeeds and frees seat A1
+    const adminCancelOk = await request(app)
+      .post(`/api/admin/bookings/${holdA.body.id}/cancel`)
+      .set('Authorization', `Bearer ${adminA.token}`);
+    expect(adminCancelOk.status).toBe(200);
+    expect(adminCancelOk.body.status).toBe('cancelled');
+
+    const availAfter = await request(app)
+      .get(`/api/events/${event.id}`)
+      .set('Authorization', `Bearer ${userB.token}`);
+    expect(availAfter.body.available).toBe(12);
+
+    // Admin sees users & platform statistics without password hashes
+    const usersRes = await request(app)
+      .get('/api/admin/users')
+      .set('Authorization', `Bearer ${adminA.token}`);
+    expect(usersRes.status).toBe(200);
+    expect(usersRes.body.platform_stats.total_users).toBe(4);
+    expect(usersRes.body.platform_stats.admin_count).toBe(2);
+    expect(usersRes.body.platform_stats.user_count).toBe(2);
+    for (const u of usersRes.body.users) {
+      expect(u.password_hash).toBeUndefined();
+    }
+  });
 });

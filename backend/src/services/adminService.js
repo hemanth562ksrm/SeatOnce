@@ -6,6 +6,7 @@ const {
   generateSeatsForEvent,
   syncEventSeatCategories,
 } = require('./seatService');
+const { createNotification } = require('./notificationService');
 
 /**
  * Updates an event's metadata, capacity, and optional pricing tiers for its organizer.
@@ -777,6 +778,239 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
   };
 }
 
+/**
+ * Allows an ADMIN organizer to cancel an active hold or confirmed booking
+ * belonging to an event they organize. Preserves strict lock order.
+ */
+async function cancelReservationForOrganiser(pool, { reservationId, organiserId }) {
+  const preRes = await pool.query(
+    `SELECT r.event_id, e.organiser_id
+     FROM reservations r
+     JOIN events e ON e.id = r.event_id
+     WHERE r.id = $1`,
+    [reservationId]
+  );
+
+  if (preRes.rows.length === 0) {
+    throw new AppError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found');
+  }
+  if (preRes.rows[0].organiser_id !== organiserId) {
+    throw new AppError(403, 'FORBIDDEN', 'You can only manage bookings for events you organize');
+  }
+
+  const eventId = preRes.rows[0].event_id;
+
+  return withTransaction(pool, async (client) => {
+    const eventRes = await client.query(
+      'SELECT id, name, organiser_id FROM events WHERE id = $1 FOR UPDATE',
+      [eventId]
+    );
+    if (eventRes.rows.length === 0) {
+      throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+    }
+    if (eventRes.rows[0].organiser_id !== organiserId) {
+      throw new AppError(403, 'FORBIDDEN', 'You can only manage bookings for events you organize');
+    }
+    const eventName = eventRes.rows[0].name;
+
+    const timeRes = await client.query('SELECT clock_timestamp()::text AS now_ts');
+    const nowTs = timeRes.rows[0].now_ts;
+
+    const resRowResult = await client.query(
+      `SELECT id, booking_code, event_id, user_id, seats, status, total_amount_cents,
+              expires_at, created_at, confirmed_at, cancelled_at,
+              (expires_at <= $2::timestamptz) AS is_expired
+       FROM reservations
+       WHERE id = $1
+       FOR UPDATE`,
+      [reservationId, nowTs]
+    );
+
+    if (resRowResult.rows.length === 0) {
+      throw new AppError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found');
+    }
+
+    const seatsRes = await client.query(
+      `SELECT s.seat_code
+       FROM reservation_seats rs
+       JOIN seats s ON s.id = rs.seat_id
+       WHERE rs.reservation_id = $1
+       ORDER BY s.seat_index ASC`,
+      [reservationId]
+    );
+    const seatIds = seatsRes.rows.map((r) => r.seat_code);
+
+    const current = resRowResult.rows[0];
+    const isActive =
+      current.status === 'confirmed' || (current.status === 'held' && !current.is_expired);
+
+    if (isActive) {
+      const updateRes = await client.query(
+        `UPDATE reservations
+         SET status = 'cancelled', cancelled_at = $2::timestamptz
+         WHERE id = $1
+         RETURNING id, booking_code, event_id, user_id, seats, status, total_amount_cents,
+                   expires_at, created_at, confirmed_at, cancelled_at`,
+        [reservationId, nowTs]
+      );
+      await client.query(
+        `UPDATE reservation_seats SET status = 'cancelled' WHERE reservation_id = $1`,
+        [reservationId]
+      );
+      await createNotification(client, {
+        userId: current.user_id,
+        eventId,
+        reservationId,
+        type: 'booking_cancelled',
+        title: 'Reservation cancelled by organizer',
+        message: `Your reservation for ${seatIds.join(', ')} on "${eventName}" was cancelled by the event organizer.`,
+      });
+      return { ...updateRes.rows[0], seat_ids: seatIds };
+    }
+
+    if (current.status === 'held' && current.is_expired) {
+      const expRes = await client.query(
+        `UPDATE reservations
+         SET status = 'expired'
+         WHERE id = $1
+         RETURNING id, booking_code, event_id, user_id, seats, status, total_amount_cents,
+                   expires_at, created_at, confirmed_at, cancelled_at`,
+        [reservationId]
+      );
+      await client.query(
+        `UPDATE reservation_seats SET status = 'expired' WHERE reservation_id = $1`,
+        [reservationId]
+      );
+      return { ...expRes.rows[0], seat_ids: seatIds };
+    }
+
+    return { ...current, seat_ids: seatIds };
+  });
+}
+
+/**
+ * Updates seat categories & prices for an organizer-owned event.
+ */
+async function updateSeatCategoriesForOrganiser(pool, { eventId, organiserId, seatTiers }) {
+  return withTransaction(pool, async (client) => {
+    const evRes = await client.query(
+      'SELECT id, capacity, organiser_id, base_price_cents FROM events WHERE id = $1 FOR UPDATE',
+      [eventId]
+    );
+    if (evRes.rows.length === 0) {
+      throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
+    }
+    if (evRes.rows[0].organiser_id !== organiserId) {
+      throw new AppError(403, 'FORBIDDEN', 'You can only manage events you organize');
+    }
+
+    const basePrice =
+      seatTiers.length > 0
+        ? Math.min(...seatTiers.map((t) => t.price_cents))
+        : evRes.rows[0].base_price_cents;
+
+    await client.query('UPDATE events SET base_price_cents = $1 WHERE id = $2', [basePrice, eventId]);
+    await syncEventSeatCategories(client, eventId, evRes.rows[0].capacity, {
+      seatTiers,
+      basePriceCents: basePrice,
+    });
+
+    return getEventAvailability(client, eventId);
+  });
+}
+
+/**
+ * Lists all platform users (excluding sensitive password hashes) plus aggregate
+ * platform-wide statistics for ADMIN oversight.
+ */
+async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) {
+  const params = [];
+  const conditions = [];
+  let idx = 1;
+
+  if (q) {
+    params.push(`%${q.trim()}%`);
+    conditions.push(`(u.name ILIKE $${idx} OR u.email ILIKE $${idx})`);
+    idx++;
+  }
+  if (role === 'ADMIN' || role === 'USER') {
+    params.push(role);
+    conditions.push(`u.role = $${idx++}`);
+  }
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+  const [usersRes, userStatsRes, eventStatsRes] = await Promise.all([
+    pool.query(
+      `WITH t AS (SELECT clock_timestamp() AS now_ts)
+       SELECT
+         u.id,
+         u.name,
+         u.email,
+         u.role,
+         u.created_at,
+         COUNT(r.id)::int AS total_reservations,
+         COUNT(r.id) FILTER (WHERE r.status = 'confirmed')::int AS confirmed_bookings,
+         COUNT(r.id) FILTER (WHERE r.status = 'held' AND r.expires_at > t.now_ts)::int AS active_holds
+       FROM users u
+       CROSS JOIN t
+       LEFT JOIN reservations r ON r.user_id = u.id
+       ${whereSql}
+       GROUP BY u.id, t.now_ts
+       ORDER BY u.created_at DESC, u.email ASC`,
+      params
+    ),
+    pool.query(
+      `SELECT
+         COUNT(*)::int AS total_users,
+         COUNT(*) FILTER (WHERE role = 'ADMIN')::int AS admin_count,
+         COUNT(*) FILTER (WHERE role = 'USER')::int AS user_count
+       FROM users`
+    ),
+    pool.query(
+      `WITH t AS (SELECT clock_timestamp() AS now_ts)
+       SELECT
+         COUNT(DISTINCT e.id)::int AS total_events,
+         COUNT(DISTINCT e.id) FILTER (WHERE e.is_published = TRUE)::int AS published_events,
+         COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'confirmed'), 0)::int AS total_confirmed_tickets,
+         COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'held' AND r.expires_at > t.now_ts), 0)::int AS total_active_holds
+       FROM events e
+       CROSS JOIN t
+       LEFT JOIN reservations r ON r.event_id = e.id`
+    ),
+  ]);
+
+  const capRes = await pool.query(
+    `SELECT COALESCE(SUM(capacity), 0)::bigint AS total_capacity FROM events`
+  );
+  const uStats = userStatsRes.rows[0] || { total_users: 0, admin_count: 0, user_count: 0 };
+  const eStats = eventStatsRes.rows[0] || {
+    total_events: 0,
+    published_events: 0,
+    total_confirmed_tickets: 0,
+    total_active_holds: 0,
+  };
+  const totalCapacity = Number(capRes.rows[0]?.total_capacity || 0);
+  const availableSeats = Math.max(
+    0,
+    totalCapacity - (eStats.total_confirmed_tickets || 0) - (eStats.total_active_holds || 0)
+  );
+
+  return {
+    users: usersRes.rows,
+    platform_stats: {
+      total_users: uStats.total_users,
+      admin_count: uStats.admin_count,
+      user_count: uStats.user_count,
+      total_events: eStats.total_events,
+      published_events: eStats.published_events,
+      total_capacity: totalCapacity,
+      total_confirmed_tickets: eStats.total_confirmed_tickets,
+      total_active_holds: eStats.total_active_holds,
+      total_available_seats: availableSeats,
+    },
+  };
+}
+
 module.exports = {
   updateEventForOrganiser,
   deleteEventForOrganiser,
@@ -786,4 +1020,7 @@ module.exports = {
   listOrganiserBookings,
   listOrganiserCustomers,
   getOrganiserAnalytics,
+  cancelReservationForOrganiser,
+  updateSeatCategoriesForOrganiser,
+  listPlatformUsersWithStats,
 };

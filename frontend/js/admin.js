@@ -40,7 +40,7 @@ const SECTION_TITLES = {
   'add-event': ['Add New Event', 'Create a limited-capacity event with custom tiers & cover image'],
   bookings: ['Bookings Management', 'Search, filter, and inspect reservations on your events'],
   seats: ['Seat Management', 'Enable or disable seats across interactive event layouts'],
-  customers: ['Customers', 'Attendees who held or confirmed seats on your events'],
+  customers: ['Users & Customers', 'Registered accounts, platform statistics, and event buyers'],
   calendar: ['Event Calendar', 'Schedule of events you organize'],
   analytics: ['Analytics', 'Ticket sales, occupancy, status, and category breakdowns'],
   reports: ['Financial Reports', 'Confirmed booking value by event and month (no live payment processor)'],
@@ -656,6 +656,36 @@ async function renderBookingsManagement() {
 
     const tbody = el('tbody');
     for (const b of list) {
+      const canCancel = b.status === 'held' || b.status === 'confirmed';
+      const cancelBtn = canCancel
+        ? el('button', {
+            type: 'button',
+            className: 'btn btn-danger btn-sm',
+            text: 'Cancel',
+            onClick: async () => {
+              const ok = await confirmDialog({
+                title: 'Cancel reservation?',
+                message: `Cancel ${b.booking_code} for ${b.customer_name} and release ${b.seats} seat(s)?`,
+                confirmText: 'Cancel Booking',
+                cancelText: 'Keep',
+                danger: true,
+              });
+              if (!ok) return;
+              setButtonLoading(cancelBtn, true, 'Cancelling...');
+              try {
+                await apiRequest(`/api/admin/bookings/${encodeURIComponent(b.id)}/cancel`, {
+                  method: 'POST',
+                });
+                showToast(`Booking ${b.booking_code} cancelled.`, 'success');
+                await loadBookingsPage();
+              } catch (err) {
+                showToast(err.message, 'error');
+                setButtonLoading(cancelBtn, false);
+              }
+            },
+          })
+        : null;
+
       tbody.appendChild(
         el('tr', {}, [
           el('td', { className: 'mono small', text: b.booking_code }),
@@ -669,12 +699,15 @@ async function renderBookingsManagement() {
           el('td', { text: formatCurrency(b.total_amount_cents) }),
           el('td', {}, getStatusBadge(b.status)),
           el('td', { className: 'small muted', text: formatEventDate(b.created_at) }),
-          el('td', {}, el('button', {
-            type: 'button',
-            className: 'btn btn-secondary btn-sm',
-            text: 'Inspect',
-            onClick: () => openBookingDetailModal(b),
-          })),
+          el('td', {}, el('div', { className: 'booking-actions' }, [
+            el('button', {
+              type: 'button',
+              className: 'btn btn-secondary btn-sm',
+              text: 'Inspect',
+              onClick: () => openBookingDetailModal(b),
+            }),
+            cancelBtn,
+          ])),
         ])
       );
     }
@@ -854,7 +887,54 @@ async function renderSeatManagement() {
       );
     }
 
+    const catEditor = el('div', { className: 'stats-row', style: 'align-items: center;' });
+    const cats = seatRes.seat_categories || [];
+    const tierInputs = cats.map((cat) => {
+      const inp = el('input', {
+        className: 'input',
+        type: 'number',
+        min: '0',
+        style: 'width: 110px; min-height: 34px;',
+        value: String(Math.round((cat.price_cents || 0) / 100)),
+      });
+      catEditor.appendChild(
+        el('div', { style: 'display: inline-flex; align-items: center; gap: 6px;' }, [
+          el('span', { className: 'small', style: 'font-weight: 600;', text: `${cat.name} (₹):` }),
+          inp,
+        ])
+      );
+      return { name: cat.name, inp };
+    });
+    if (tierInputs.length > 0) {
+      const saveTiersBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-primary btn-sm',
+        text: 'Save Seat Categories',
+        onClick: async () => {
+          setButtonLoading(saveTiersBtn, true, 'Saving...');
+          try {
+            await apiRequest(`/api/events/${encodeURIComponent(selectedId)}/seat-categories`, {
+              method: 'PUT',
+              body: JSON.stringify({
+                seat_tiers: tierInputs.map((t) => ({
+                  name: t.name,
+                  price_cents: Math.max(0, Math.round(Number(t.inp.value || 0) * 100)),
+                })),
+              }),
+            });
+            showToast('Seat category prices updated.', 'success');
+            await loadSeatGrid();
+          } catch (err) {
+            showToast(err.message, 'error');
+            setButtonLoading(saveTiersBtn, false);
+          }
+        },
+      });
+      catEditor.appendChild(saveTiersBtn);
+    }
+
     mapHost.append(
+      catEditor,
       el('div', { className: 'event-card-top' }, [
         el('p', { className: 'small muted', style: 'margin: 0;', text: 'Click any green (Available) seat to disable it, or grey (Disabled) seat to re-enable. Active held/booked seats cannot be disabled.' }),
         pager,
@@ -881,18 +961,60 @@ async function renderSeatManagement() {
   await loadSeatGrid();
 }
 
-/* ==================== 6. CUSTOMERS ==================== */
+/* ==================== 6. USERS & CUSTOMERS ==================== */
 async function renderCustomers() {
   renderSkeletonGrid(stageEl, 2);
   const params = globalSearchQuery ? `?q=${encodeURIComponent(globalSearchQuery)}` : '';
-  const data = await apiRequest(`/api/admin/customers${params}`);
-  const list = data.customers || [];
+  const [usersData, custData] = await Promise.all([
+    apiRequest(`/api/admin/users${params}`),
+    apiRequest(`/api/admin/customers${params}`),
+  ]);
+  const usersList = usersData.users || [];
+  const ps = usersData.platform_stats || {};
+  const list = custData.customers || [];
   stageEl.textContent = '';
 
-  if (list.length === 0) {
-    renderEmptyState(stageEl, { message: 'No customer reservations found for your events yet.' });
-    return;
+  const statsGrid = el('section', { className: 'kpi-grid' }, [
+    buildKpiCard('Total Platform Users', (ps.total_users || 0).toLocaleString(), `${ps.admin_count || 0} Admin(s) · ${ps.user_count || 0} User(s)`),
+    buildKpiCard('Platform Events', (ps.total_events || 0).toLocaleString(), `${ps.published_events || 0} published`),
+    buildKpiCard('Platform Confirmed Seats', (ps.total_confirmed_tickets || 0).toLocaleString(), `${ps.total_active_holds || 0} currently held`),
+    buildKpiCard('Platform Capacity', (ps.total_capacity || 0).toLocaleString(), `${(ps.total_available_seats || 0).toLocaleString()} available`),
+  ]);
+
+  const usersTbody = el('tbody');
+  for (const u of usersList) {
+    usersTbody.appendChild(
+      el('tr', {}, [
+        el('td', { style: 'font-weight: 600;', text: u.name }),
+        el('td', { className: 'small muted', text: u.email }),
+        el('td', {}, el('span', { className: u.role === 'ADMIN' ? 'badge badge-orange' : 'badge badge-muted', text: u.role })),
+        el('td', { text: String(u.total_reservations) }),
+        el('td', { text: String(u.confirmed_bookings) }),
+        el('td', { text: String(u.active_holds) }),
+        el('td', { className: 'small muted', text: formatEventDate(u.created_at) }),
+      ])
+    );
   }
+
+  const usersSection = el('section', { className: 'card stack-md', style: 'margin-bottom: 18px;' }, [
+    el('h2', { className: 'card-title', text: `Platform Users (${usersList.length})` }),
+    el(
+      'div',
+      { className: 'data-table-wrap' },
+      el('table', { className: 'data-table' }, [
+        el('thead', {}, el('tr', {}, [
+          el('th', { text: 'Name' }),
+          el('th', { text: 'Email' }),
+          el('th', { text: 'Role' }),
+          el('th', { text: 'Reservations' }),
+          el('th', { text: 'Confirmed' }),
+          el('th', { text: 'Active Holds' }),
+          el('th', { text: 'Joined' }),
+        ])),
+        usersTbody,
+      ])
+    ),
+  ]);
 
   const tbody = el('tbody');
   for (const c of list) {
@@ -909,27 +1031,29 @@ async function renderCustomers() {
     );
   }
 
-  stageEl.appendChild(
-    el('section', { className: 'card stack-md' }, [
-      el('h2', { className: 'card-title', text: `Event Customers (${list.length})` }),
-      el(
-        'div',
-        { className: 'data-table-wrap' },
-        el('table', { className: 'data-table' }, [
-          el('thead', {}, el('tr', {}, [
-            el('th', { text: 'Name' }),
-            el('th', { text: 'Email' }),
-            el('th', { text: 'Reservations' }),
-            el('th', { text: 'Confirmed' }),
-            el('th', { text: 'Seats Booked' }),
-            el('th', { text: 'Booking Value' }),
-            el('th', { text: 'Last Activity' }),
-          ])),
-          tbody,
-        ])
-      ),
-    ])
-  );
+  const buyersSection = el('section', { className: 'card stack-md' }, [
+    el('h2', { className: 'card-title', text: `Your Event Customers (${list.length})` }),
+    list.length === 0
+      ? el('p', { className: 'small muted', text: 'No customer reservations on your organized events yet.' })
+      : el(
+          'div',
+          { className: 'data-table-wrap' },
+          el('table', { className: 'data-table' }, [
+            el('thead', {}, el('tr', {}, [
+              el('th', { text: 'Name' }),
+              el('th', { text: 'Email' }),
+              el('th', { text: 'Reservations' }),
+              el('th', { text: 'Confirmed' }),
+              el('th', { text: 'Seats Booked' }),
+              el('th', { text: 'Booking Value' }),
+              el('th', { text: 'Last Activity' }),
+            ])),
+            tbody,
+          ])
+        ),
+  ]);
+
+  stageEl.append(statsGrid, usersSection, buyersSection);
 }
 
 /* ==================== 7. CALENDAR ==================== */
