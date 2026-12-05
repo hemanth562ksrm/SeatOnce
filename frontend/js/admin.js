@@ -1,5 +1,11 @@
 import { apiRequest } from './api.js';
-import { getUser, requireAdmin, renderAppShell, setActiveSidebarKey, setSession, getToken } from './auth.js';
+import {
+  getRole,
+  getUser,
+  requireAdmin,
+  renderAppShell,
+  setActiveSidebarKey,
+} from './auth.js';
 import { renderBarOrLineChart, renderDoughnutChart } from './charts.js';
 import { mountCalendarWidget } from './calendar.js';
 import {
@@ -20,41 +26,62 @@ if (!requireAdmin()) {
   throw new Error('Forbidden');
 }
 
-const stageEl = document.getElementById('admin-stage');
-const VALID_SECTIONS = new Set([
-  'overview',
-  'events',
-  'add-event',
-  'bookings',
-  'seats',
-  'customers',
-  'calendar',
-  'analytics',
-  'reports',
-  'settings',
-]);
-
-const SECTION_TITLES = {
-  overview: ['Admin Dashboard', 'Real-time overview of events, capacity, and reservations'],
-  events: ['Events Management', 'Edit pricing, covers, capacity, or publish status'],
-  'add-event': ['Add New Event', 'Create a limited-capacity event with custom tiers & cover image'],
-  bookings: ['Bookings Management', 'Search, filter, and inspect reservations on your events'],
-  seats: ['Seat Management', 'Enable or disable seats across interactive event layouts'],
-  customers: ['Users & Customers', 'Registered accounts, platform statistics, and event buyers'],
-  calendar: ['Event Calendar', 'Schedule of events you organize'],
-  analytics: ['Analytics', 'Ticket sales, occupancy, status, and category breakdowns'],
-  reports: ['Financial Reports', 'Confirmed booking value by event and month (no live payment processor)'],
-  settings: ['Settings', 'Organizer account details and reservation rules'],
+const currentRole = getRole();
+const ALL_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ORGANIZER', 'SUPPORT_STAFF', 'USER'];
+const ALLOWED_SECTIONS_BY_ROLE = {
+  SUPER_ADMIN: new Set([
+    'overview', 'events', 'add-event', 'bookings', 'seats',
+    'customers', 'support', 'calendar', 'analytics', 'reports', 'audit-logs', 'settings',
+  ]),
+  ADMIN: new Set([
+    'overview', 'events', 'add-event', 'bookings', 'seats',
+    'customers', 'support', 'calendar', 'analytics', 'reports',
+  ]),
+  ORGANIZER: new Set([
+    'overview', 'events', 'add-event', 'bookings', 'seats', 'calendar', 'analytics',
+  ]),
+  SUPPORT_STAFF: new Set([
+    'support', 'bookings', 'customers', 'calendar',
+  ]),
 };
 
-let currentSection = VALID_SECTIONS.has(window.location.hash.slice(1))
-  ? window.location.hash.slice(1)
-  : 'overview';
+const allowedSections = ALLOWED_SECTIONS_BY_ROLE[currentRole] || ALLOWED_SECTIONS_BY_ROLE.ORGANIZER;
+const defaultSection = currentRole === 'SUPPORT_STAFF' ? 'support' : 'overview';
+
+const stageEl = document.getElementById('admin-stage');
+
+const SECTION_TITLES = {
+  overview: [
+    currentRole === 'ORGANIZER' ? 'Organizer Dashboard' : 'Admin Dashboard',
+    currentRole === 'ORGANIZER'
+      ? 'Real-time metrics for the events you organize'
+      : 'Real-time overview of events, capacity, and reservations',
+  ],
+  events: ['Events Management', 'Edit pricing, covers, capacity, or publish status'],
+  'add-event': ['Add New Event', 'Create a limited-capacity event with custom tiers & cover image'],
+  bookings: ['Bookings Management', 'Search, filter, inspect, and assist with reservations'],
+  seats: ['Seat Management', 'Enable/disable seats and configure pricing categories'],
+  customers: [
+    currentRole === 'SUPER_ADMIN' ? 'Users, Roles & Customers' : 'Users & Customers',
+    currentRole === 'SUPER_ADMIN'
+      ? 'Create Admin accounts, assign/revoke roles, and manage platform users'
+      : 'Registered accounts, platform statistics, and customer bookings',
+  ],
+  support: ['Support Desk', 'Review and resolve customer support requests'],
+  calendar: ['Event Calendar', 'Schedule of events'],
+  analytics: ['Analytics', 'Ticket sales, occupancy, status, and category breakdowns'],
+  reports: ['Financial Reports', 'Confirmed booking value by event and month (no live payment processor)'],
+  'audit-logs': ['Audit Logs', 'Immutable log of governance, role, event, and booking actions'],
+  settings: ['Platform Settings', 'Global platform configuration and defaults'],
+};
+
+const rawHash = window.location.hash.slice(1);
+let currentSection = allowedSections.has(rawHash) ? rawHash : defaultSection;
 let globalSearchQuery = '';
 let cachedEvents = [];
 
 function switchSection(sectionKey) {
-  if (!VALID_SECTIONS.has(sectionKey)) sectionKey = 'overview';
+  if (!allowedSections.has(sectionKey)) sectionKey = defaultSection;
   currentSection = sectionKey;
   if (window.location.hash !== `#${sectionKey}`) {
     window.history.replaceState(null, '', `#${sectionKey}`);
@@ -82,7 +109,7 @@ renderAppShell({
 
 window.addEventListener('hashchange', () => {
   const next = window.location.hash.slice(1);
-  if (VALID_SECTIONS.has(next) && next !== currentSection) {
+  if (allowedSections.has(next) && next !== currentSection) {
     switchSection(next);
   }
 });
@@ -961,7 +988,7 @@ async function renderSeatManagement() {
   await loadSeatGrid();
 }
 
-/* ==================== 6. USERS & CUSTOMERS ==================== */
+/* ==================== 6. USERS, ROLES & CUSTOMERS ==================== */
 async function renderCustomers() {
   renderSkeletonGrid(stageEl, 2);
   const params = globalSearchQuery ? `?q=${encodeURIComponent(globalSearchQuery)}` : '';
@@ -974,24 +1001,128 @@ async function renderCustomers() {
   const list = custData.customers || [];
   stageEl.textContent = '';
 
+  const isSuper = currentRole === 'SUPER_ADMIN';
+  const isAdminUser = currentRole === 'ADMIN';
+  const meId = getUser()?.id;
+
   const statsGrid = el('section', { className: 'kpi-grid' }, [
-    buildKpiCard('Total Platform Users', (ps.total_users || 0).toLocaleString(), `${ps.admin_count || 0} Admin(s) · ${ps.user_count || 0} User(s)`),
+    buildKpiCard(
+      'Total Platform Users',
+      (ps.total_users || 0).toLocaleString(),
+      `${ps.super_admin_count || 0} Super · ${ps.admin_count || 0} Admin · ${ps.organizer_count || 0} Org · ${ps.support_staff_count || 0} Support · ${ps.user_count || 0} User`
+    ),
     buildKpiCard('Platform Events', (ps.total_events || 0).toLocaleString(), `${ps.published_events || 0} published`),
     buildKpiCard('Platform Confirmed Seats', (ps.total_confirmed_tickets || 0).toLocaleString(), `${ps.total_active_holds || 0} currently held`),
     buildKpiCard('Platform Capacity', (ps.total_capacity || 0).toLocaleString(), `${(ps.total_available_seats || 0).toLocaleString()} available`),
   ]);
 
+  let createCard = null;
+  if (isSuper) {
+    const cName = el('input', { className: 'input', type: 'text', required: true, placeholder: 'Full name' });
+    const cEmail = el('input', { className: 'input', type: 'email', required: true, placeholder: 'staff@seatonce.demo' });
+    const cPass = el('input', { className: 'input', type: 'password', required: true, minlength: '8', placeholder: 'Min 8 characters' });
+    const cRole = el('select', { className: 'input' }, ALL_ROLES.map((r) => el('option', { value: r, text: r, selected: r === 'ADMIN' })));
+    const createBtn = el('button', { type: 'submit', className: 'btn btn-primary btn-sm', text: 'Create Account' });
+
+    const createForm = el('form', { className: 'form-grid-2', style: 'align-items: end;' }, [
+      el('div', { className: 'field' }, [el('label', { text: 'Name' }), cName]),
+      el('div', { className: 'field' }, [el('label', { text: 'Email' }), cEmail]),
+      el('div', { className: 'field' }, [el('label', { text: 'Password' }), cPass]),
+      el('div', { className: 'field' }, [el('label', { text: 'Role' }), cRole]),
+      createBtn,
+    ]);
+
+    createForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      setButtonLoading(createBtn, true, 'Creating...');
+      try {
+        await apiRequest('/api/admin/users', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: cName.value.trim(),
+            email: cEmail.value.trim(),
+            password: cPass.value,
+            role: cRole.value,
+          }),
+        });
+        showToast(`Created ${cRole.value} account for ${cEmail.value.trim()}.`, 'success');
+        await renderCustomers();
+      } catch (err) {
+        showToast(err.message, 'error');
+        setButtonLoading(createBtn, false);
+      }
+    });
+
+    createCard = el('section', { className: 'card stack-md', style: 'margin-bottom: 18px; border-color: var(--primary);' }, [
+      el('h2', { className: 'card-title', text: 'Create Admin / Staff / Organizer Account (SUPER_ADMIN)' }),
+      createForm,
+    ]);
+  }
+
   const usersTbody = el('tbody');
   for (const u of usersList) {
+    const canToggleActive =
+      (isSuper && u.id !== meId) || (isAdminUser && u.role === 'USER');
+
+    let roleCell;
+    if (isSuper && u.id !== meId) {
+      const roleSel = el(
+        'select',
+        { className: 'input', style: 'min-height: 32px; padding: 4px 8px; width: auto;' },
+        ALL_ROLES.map((r) => el('option', { value: r, text: r, selected: r === u.role }))
+      );
+      roleSel.addEventListener('change', async () => {
+        try {
+          await apiRequest(`/api/admin/users/${encodeURIComponent(u.id)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ role: roleSel.value }),
+          });
+          showToast(`Updated role for ${u.email} to ${roleSel.value}.`, 'success');
+          await renderCustomers();
+        } catch (err) {
+          showToast(err.message, 'error');
+          roleSel.value = u.role;
+        }
+      });
+      roleCell = el('td', {}, roleSel);
+    } else {
+      roleCell = el('td', {}, el('span', { className: u.role === 'USER' ? 'badge badge-muted' : 'badge badge-orange', text: u.role }));
+    }
+
+    const activeBadge = el('span', {
+      className: u.is_active === false ? 'badge badge-danger' : 'badge badge-success',
+      text: u.is_active === false ? 'Inactive' : 'Active',
+    });
+
+    const toggleBtn = canToggleActive
+      ? el('button', {
+          type: 'button',
+          className: u.is_active === false ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm',
+          text: u.is_active === false ? 'Activate' : 'Deactivate',
+          onClick: async () => {
+            try {
+              await apiRequest(`/api/admin/users/${encodeURIComponent(u.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ is_active: u.is_active === false }),
+              });
+              showToast(`${u.email} ${u.is_active === false ? 'activated' : 'deactivated'}.`, 'success');
+              await renderCustomers();
+            } catch (err) {
+              showToast(err.message, 'error');
+            }
+          },
+        })
+      : el('span', { className: 'small muted', text: 'Read-only' });
+
     usersTbody.appendChild(
       el('tr', {}, [
         el('td', { style: 'font-weight: 600;', text: u.name }),
         el('td', { className: 'small muted', text: u.email }),
-        el('td', {}, el('span', { className: u.role === 'ADMIN' ? 'badge badge-orange' : 'badge badge-muted', text: u.role })),
-        el('td', { text: String(u.total_reservations) }),
-        el('td', { text: String(u.confirmed_bookings) }),
-        el('td', { text: String(u.active_holds) }),
+        roleCell,
+        el('td', {}, activeBadge),
+        el('td', { text: `${u.confirmed_bookings} / ${u.total_reservations}` }),
         el('td', { className: 'small muted', text: formatEventDate(u.created_at) }),
+        el('td', {}, toggleBtn),
       ])
     );
   }
@@ -1006,10 +1137,10 @@ async function renderCustomers() {
           el('th', { text: 'Name' }),
           el('th', { text: 'Email' }),
           el('th', { text: 'Role' }),
-          el('th', { text: 'Reservations' }),
-          el('th', { text: 'Confirmed' }),
-          el('th', { text: 'Active Holds' }),
+          el('th', { text: 'Status' }),
+          el('th', { text: 'Confirmed / Total' }),
           el('th', { text: 'Joined' }),
+          el('th', { text: 'Actions' }),
         ])),
         usersTbody,
       ])
@@ -1032,9 +1163,9 @@ async function renderCustomers() {
   }
 
   const buyersSection = el('section', { className: 'card stack-md' }, [
-    el('h2', { className: 'card-title', text: `Your Event Customers (${list.length})` }),
+    el('h2', { className: 'card-title', text: `Event Customers (${list.length})` }),
     list.length === 0
-      ? el('p', { className: 'small muted', text: 'No customer reservations on your organized events yet.' })
+      ? el('p', { className: 'small muted', text: 'No customer reservations found yet.' })
       : el(
           'div',
           { className: 'data-table-wrap' },
@@ -1053,7 +1184,105 @@ async function renderCustomers() {
         ),
   ]);
 
-  stageEl.append(statsGrid, usersSection, buyersSection);
+  stageEl.append(statsGrid, createCard || '', usersSection, buyersSection);
+}
+
+/* ==================== 6B. SUPPORT DESK ==================== */
+async function renderSupportDesk() {
+  stageEl.textContent = '';
+  const statusFilter = el('select', { className: 'input', style: 'max-width: 220px;' }, [
+    el('option', { value: '', text: 'All Ticket Statuses' }),
+    el('option', { value: 'open', text: 'Open' }),
+    el('option', { value: 'in_progress', text: 'In Progress' }),
+    el('option', { value: 'resolved', text: 'Resolved' }),
+    el('option', { value: 'closed', text: 'Closed' }),
+  ]);
+  const listHost = el('div', { className: 'stack-md' });
+
+  async function loadTickets() {
+    const params = new URLSearchParams();
+    if (statusFilter.value) params.set('status', statusFilter.value);
+    if (globalSearchQuery) params.set('q', globalSearchQuery);
+
+    const data = await apiRequest(`/api/support/tickets?${params.toString()}`);
+    const tickets = data.tickets || [];
+    listHost.textContent = '';
+
+    if (tickets.length === 0) {
+      renderEmptyState(listHost, { message: 'No customer support tickets match the current filter.' });
+      return;
+    }
+
+    for (const t of tickets) {
+      const sel = el(
+        'select',
+        { className: 'input', style: 'width: auto; min-height: 36px;' },
+        ['open', 'in_progress', 'resolved', 'closed'].map((s) =>
+          el('option', { value: s, text: s.replace('_', ' ').toUpperCase(), selected: s === t.status })
+        )
+      );
+      const notesIn = el('input', {
+        className: 'input',
+        type: 'text',
+        placeholder: 'Add support resolution notes...',
+        value: t.staff_notes || '',
+      });
+      const saveBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-primary btn-sm',
+        text: 'Update Ticket',
+        onClick: async () => {
+          setButtonLoading(saveBtn, true, 'Saving...');
+          try {
+            await apiRequest(`/api/support/tickets/${encodeURIComponent(t.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({
+                status: sel.value,
+                staff_notes: notesIn.value.trim() || null,
+                assign_to_me: true,
+              }),
+            });
+            showToast('Support ticket updated.', 'success');
+            await loadTickets();
+          } catch (err) {
+            showToast(err.message, 'error');
+            setButtonLoading(saveBtn, false);
+          }
+        },
+      });
+
+      listHost.appendChild(
+        el('article', { className: 'card stack-sm' }, [
+          el('div', { className: 'event-card-top' }, [
+            el('div', {}, [
+              el('h3', { className: 'card-title', text: t.subject }),
+              el('div', {
+                className: 'small muted',
+                text: `${t.customer_name} (${t.customer_email})${t.booking_code ? ` · Booking ${t.booking_code}` : ''}`,
+              }),
+            ]),
+            el('span', { className: t.status === 'resolved' || t.status === 'closed' ? 'badge badge-success' : 'badge badge-warning', text: t.status.replace('_', ' ').toUpperCase() }),
+          ]),
+          el('p', { className: 'small', style: 'margin: 0;', text: t.message }),
+          el('div', { style: 'display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-top: 6px;' }, [
+            sel,
+            notesIn,
+            saveBtn,
+          ]),
+        ])
+      );
+    }
+  }
+
+  statusFilter.addEventListener('change', loadTickets);
+  stageEl.append(
+    el('div', { className: 'card', style: 'margin-bottom: 18px; display: flex; gap: 12px; align-items: center;' }, [
+      el('strong', { className: 'small', text: 'Filter Status:' }),
+      statusFilter,
+    ]),
+    listHost
+  );
+  await loadTickets();
 }
 
 /* ==================== 7. CALENDAR ==================== */
@@ -1214,24 +1443,79 @@ async function renderFinancialReports() {
   await loadReport();
 }
 
-/* ==================== 10. SETTINGS ==================== */
+/* ==================== 10. AUDIT LOGS & PLATFORM SETTINGS (SUPER_ADMIN) ==================== */
+async function renderAuditLogs() {
+  renderSkeletonGrid(stageEl, 2);
+  const params = new URLSearchParams({ limit: '50' });
+  if (globalSearchQuery) params.set('q', globalSearchQuery);
+  const data = await apiRequest(`/api/admin/audit-logs?${params.toString()}`);
+  const logs = data.logs || [];
+  stageEl.textContent = '';
+
+  if (logs.length === 0) {
+    renderEmptyState(stageEl, { message: 'No audit log entries recorded yet.' });
+    return;
+  }
+
+  const tbody = el('tbody');
+  for (const log of logs) {
+    tbody.appendChild(
+      el('tr', {}, [
+        el('td', { className: 'small muted', text: formatEventDate(log.created_at) }),
+        el('td', {}, [
+          el('div', { className: 'small', style: 'font-weight: 600;', text: log.actor_email || 'System' }),
+          log.actor_role ? el('span', { className: 'badge badge-muted', text: log.actor_role }) : null,
+        ]),
+        el('td', { className: 'mono small', text: log.action }),
+        el('td', { className: 'mono small', text: `${log.target_type || ''} ${log.target_id || ''}` }),
+        el('td', { className: 'mono small muted', text: JSON.stringify(log.details || {}) }),
+      ])
+    );
+  }
+
+  stageEl.appendChild(
+    el('section', { className: 'card stack-md' }, [
+      el('h2', { className: 'card-title', text: `Platform Audit Logs (${data.total})` }),
+      el(
+        'div',
+        { className: 'data-table-wrap' },
+        el('table', { className: 'data-table' }, [
+          el('thead', {}, el('tr', {}, [
+            el('th', { text: 'Timestamp' }),
+            el('th', { text: 'Actor' }),
+            el('th', { text: 'Action' }),
+            el('th', { text: 'Target' }),
+            el('th', { text: 'Details' }),
+          ])),
+          tbody,
+        ])
+      ),
+    ])
+  );
+}
+
 async function renderSettings() {
   stageEl.textContent = '';
-  const data = await apiRequest('/api/my/profile');
-  const user = data.user;
+  const data = await apiRequest('/api/admin/settings');
+  const s = data.settings;
 
-  const nameIn = el('input', { className: 'input', type: 'text', value: user.name, required: true, maxlength: '200' });
-  const saveBtn = el('button', { type: 'submit', className: 'btn btn-primary', text: 'Update Profile' });
+  const siteIn = el('input', { className: 'input', type: 'text', value: s.site_name, required: true, maxlength: '80' });
+  const emailIn = el('input', { className: 'input', type: 'email', value: s.support_email, required: true });
+  const ttlIn = el('input', { className: 'input', type: 'number', min: '10', max: '3600', value: String(s.default_hold_ttl_seconds) });
+  const maxIn = el('input', { className: 'input', type: 'number', min: '1', max: '50', value: String(s.default_max_per_hold) });
+  const maintIn = el('input', { type: 'checkbox', checked: Boolean(s.maintenance_mode) });
+  const saveBtn = el('button', { type: 'submit', className: 'btn btn-primary', text: 'Save Platform Settings' });
 
-  const form = el('form', { className: 'form-grid', style: 'max-width: 480px;' }, [
-    el('div', { className: 'field' }, [el('label', { text: 'Full Name' }), nameIn]),
-    el('div', { className: 'field' }, [
-      el('label', { text: 'Email (read-only)' }),
-      el('input', { className: 'input', type: 'email', value: user.email, disabled: true }),
+  const form = el('form', { className: 'form-grid', style: 'max-width: 520px;' }, [
+    el('div', { className: 'field' }, [el('label', { text: 'Platform Site Name' }), siteIn]),
+    el('div', { className: 'field' }, [el('label', { text: 'Support Contact Email' }), emailIn]),
+    el('div', { className: 'form-grid-2' }, [
+      el('div', { className: 'field' }, [el('label', { text: 'Default Hold TTL (seconds)' }), ttlIn]),
+      el('div', { className: 'field' }, [el('label', { text: 'Default Max Seats / Hold' }), maxIn]),
     ]),
-    el('div', { className: 'field' }, [
-      el('label', { text: 'Role' }),
-      el('input', { className: 'input', type: 'text', value: user.role, disabled: true }),
+    el('label', { style: 'display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px;' }, [
+      maintIn,
+      el('span', { text: 'Maintenance mode indicator' }),
     ]),
     saveBtn,
   ]);
@@ -1240,12 +1524,17 @@ async function renderSettings() {
     e.preventDefault();
     setButtonLoading(saveBtn, true, 'Saving...');
     try {
-      const res = await apiRequest('/api/my/profile', {
-        method: 'PATCH',
-        body: JSON.stringify({ name: nameIn.value.trim() }),
+      await apiRequest('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          site_name: siteIn.value.trim(),
+          support_email: emailIn.value.trim(),
+          default_hold_ttl_seconds: Number(ttlIn.value),
+          default_max_per_hold: Number(maxIn.value),
+          maintenance_mode: maintIn.checked,
+        }),
       });
-      setSession({ token: getToken(), user: res.user, rememberMe: Boolean(localStorage.getItem('seatonce_token')) });
-      showToast('Profile updated!', 'success');
+      showToast('Platform settings saved and audited.', 'success');
     } catch (err) {
       showToast(err.message, 'error');
     } finally {
@@ -1255,7 +1544,7 @@ async function renderSettings() {
 
   stageEl.appendChild(
     el('section', { className: 'card stack-md' }, [
-      el('h2', { className: 'card-title', text: 'Organizer Account Settings' }),
+      el('h2', { className: 'card-title', text: 'Global Platform Settings (SUPER_ADMIN Only)' }),
       form,
     ])
   );
@@ -1269,9 +1558,11 @@ async function renderCurrentSection() {
     else if (currentSection === 'bookings') await renderBookingsManagement();
     else if (currentSection === 'seats') await renderSeatManagement();
     else if (currentSection === 'customers') await renderCustomers();
+    else if (currentSection === 'support') await renderSupportDesk();
     else if (currentSection === 'calendar') renderAdminCalendar();
     else if (currentSection === 'analytics') await renderAnalytics();
     else if (currentSection === 'reports') await renderFinancialReports();
+    else if (currentSection === 'audit-logs') await renderAuditLogs();
     else if (currentSection === 'settings') await renderSettings();
   } catch (err) {
     showToast(err.message, 'error');

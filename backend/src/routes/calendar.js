@@ -1,11 +1,12 @@
 const express = require('express');
+const { isPlatformAdminRole } = require('../middleware/auth');
 
 function createCalendarRouter(pool) {
   const router = express.Router();
 
   router.get('/calendar', async (req, res, next) => {
     try {
-      const isAdminScope = req.query.scope === 'admin' && req.user.role === 'ADMIN';
+      const wantsAdminScope = req.query.scope === 'admin';
       const category = typeof req.query.category === 'string' && req.query.category !== 'All'
         ? req.query.category
         : null;
@@ -14,7 +15,9 @@ function createCalendarRouter(pool) {
       const conditions = [];
       let idx = 1;
 
-      if (isAdminScope) {
+      if (wantsAdminScope && isPlatformAdminRole(req.user.role)) {
+        // SUPER_ADMIN and ADMIN see all managed/platform events
+      } else if (wantsAdminScope && req.user.role === 'ORGANIZER') {
         params.push(req.user.id);
         conditions.push(`e.organiser_id = $${idx++}`);
       } else {

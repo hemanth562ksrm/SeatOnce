@@ -1,8 +1,8 @@
 import { apiRequest } from './api.js';
-import { getUser, requireAdmin, renderAppShell } from './auth.js';
+import { EVENT_MANAGER_ROLES, getUser, requireRoles, renderAppShell } from './auth.js';
 import { applyEventImage, isValidHttpUrl, setButtonLoading, showToast } from './ui.js';
 
-if (!requireAdmin()) {
+if (!requireRoles(...EVENT_MANAGER_ROLES)) {
   throw new Error('Forbidden');
 }
 

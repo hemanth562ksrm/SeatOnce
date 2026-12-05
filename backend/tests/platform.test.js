@@ -1,5 +1,5 @@
 const request = require('supertest');
-const { createTestPool, resetDb, buildTestApp, signupUser, signupAdmin } = require('./helpers/dbHelper');
+const { createTestPool, resetDb, buildTestApp, signupUser, signupAdmin, signupWithRole } = require('./helpers/dbHelper');
 
 describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar & Analytics', () => {
   let pool;
@@ -122,7 +122,7 @@ describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar
 
   test('Catalog filtering, calendar, image upload validation, and admin analytics/bookings/customers', async () => {
     const admin1 = await signupAdmin(app, pool, 1, 'org1');
-    const admin2 = await signupAdmin(app, pool, 2, 'org2');
+    const org2 = await signupWithRole(app, pool, 'ORGANIZER', 2, 'org2');
     const buyer = await signupUser(app, 1, 'buyer');
 
     await request(app)
@@ -206,12 +206,12 @@ describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar
     expect(analyticsRes.body.financial_summary.tickets_sold).toBe(2);
     expect(analyticsRes.body.is_payment_connected).toBe(false);
 
-    // Admin2 cannot see Admin1's bookings or stats
-    const admin2Dash = await request(app)
+    // Isolated ORGANIZER cannot see another organizer's events in organizer dashboard
+    const org2Dash = await request(app)
       .get('/api/admin/dashboard')
-      .set('Authorization', `Bearer ${admin2.token}`);
-    expect(admin2Dash.status).toBe(200);
-    expect(admin2Dash.body.kpis.total_events).toBe(0);
+      .set('Authorization', `Bearer ${org2.token}`);
+    expect(org2Dash.status).toBe(200);
+    expect(org2Dash.body.kpis.total_events).toBe(0);
 
     // Normal buyer gets 403 on all admin routes
     const userDash = await request(app)

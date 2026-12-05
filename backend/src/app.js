@@ -7,6 +7,7 @@ const { createAdminRouter } = require('./routes/admin');
 const { createReservationsRouter } = require('./routes/reservations');
 const { createNotificationsRouter } = require('./routes/notifications');
 const { createCalendarRouter } = require('./routes/calendar');
+const { createSupportRouter } = require('./routes/support');
 const { requireAuth } = require('./middleware/auth');
 const { errorHandler } = require('./middleware/errorHandler');
 const { securityHeaders, createCorsMiddleware } = require('./middleware/security');
@@ -22,6 +23,7 @@ const API_PREFIXES = [
   '/me',
   '/my',
   '/notifications',
+  '/support',
 ];
 
 function isApiPath(reqPath) {
@@ -57,10 +59,11 @@ function createApp({ pool, config }) {
   const buildProtectedSubRouter = ({ includeCalendar = false } = {}) => {
     const r = express.Router();
     r.use(requireAuth(config.jwtSecret, pool));
-    r.use(createAdminRouter(pool));
+    r.use(createAdminRouter(pool, config));
     r.use(createEventsRouter(pool, config));
     r.use(createReservationsRouter(pool));
     r.use(createNotificationsRouter(pool));
+    r.use(createSupportRouter(pool));
     if (includeCalendar) {
       r.use(createCalendarRouter(pool));
     }

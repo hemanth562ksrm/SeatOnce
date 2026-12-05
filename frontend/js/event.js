@@ -1,5 +1,5 @@
 import { apiRequest } from './api.js';
-import { getUser, isAdmin, requireAuth, renderAppShell } from './auth.js';
+import { getUser, isPlatformAdmin, requireAuth, renderAppShell } from './auth.js';
 import { getRemainingSeconds, startCountdown, syncServerClock } from './countdown.js';
 import {
   applyEventImage,
@@ -482,7 +482,10 @@ async function loadSeats() {
 
 async function loadReconcile() {
   const user = getUser();
-  if (!isAdmin() || !currentEvent || currentEvent.organiser_id !== user?.id) {
+  const canReconcile =
+    currentEvent &&
+    (isPlatformAdmin() || (user?.role === 'ORGANIZER' && currentEvent.organiser_id === user?.id));
+  if (!canReconcile) {
     reconcileBadgeEl.classList.add('hidden');
     return;
   }

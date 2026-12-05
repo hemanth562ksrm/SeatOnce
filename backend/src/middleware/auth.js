@@ -2,8 +2,17 @@ const jwt = require('jsonwebtoken');
 const { z } = require('zod');
 const { AppError } = require('./errorHandler');
 
+const ALL_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ORGANIZER', 'SUPPORT_STAFF', 'USER'];
+const PRIVILEGED_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ORGANIZER', 'SUPPORT_STAFF'];
+const EVENT_MANAGEMENT_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ORGANIZER'];
+const STAFF_ROLES = ['SUPER_ADMIN', 'ADMIN', 'SUPPORT_STAFF'];
+
 const subUuidSchema = z.string().uuid();
-const roleSchema = z.enum(['ADMIN', 'USER']);
+const roleSchema = z.enum(ALL_ROLES);
+
+function isPlatformAdminRole(role) {
+  return role === 'SUPER_ADMIN' || role === 'ADMIN';
+}
 
 function requireAuth(jwtSecret, pool = null) {
   return async (req, _res, next) => {
@@ -36,7 +45,7 @@ function requireAuth(jwtSecret, pool = null) {
     if (pool) {
       try {
         const userRes = await pool.query(
-          'SELECT id, email, name, role FROM users WHERE id = $1',
+          'SELECT id, email, name, role, is_active FROM users WHERE id = $1',
           [payload.sub]
         );
         if (userRes.rows.length === 0) {
@@ -45,11 +54,17 @@ function requireAuth(jwtSecret, pool = null) {
           );
         }
         const row = userRes.rows[0];
+        if (row.is_active === false) {
+          return next(
+            new AppError(403, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated by an administrator')
+          );
+        }
         req.user = {
           id: row.id,
           email: row.email,
           name: row.name,
           role: row.role,
+          is_active: row.is_active,
         };
         return next();
       } catch (err) {
@@ -62,6 +77,7 @@ function requireAuth(jwtSecret, pool = null) {
       email: payload.email,
       name: payload.name,
       role: payload.role,
+      is_active: true,
     };
     return next();
   };
@@ -76,4 +92,13 @@ function requireRole(...allowedRoles) {
   };
 }
 
-module.exports = { requireAuth, requireRole };
+module.exports = {
+  ALL_ROLES,
+  PRIVILEGED_ROLES,
+  EVENT_MANAGEMENT_ROLES,
+  STAFF_ROLES,
+  roleSchema,
+  isPlatformAdminRole,
+  requireAuth,
+  requireRole,
+};

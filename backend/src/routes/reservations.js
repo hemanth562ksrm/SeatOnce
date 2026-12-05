@@ -3,6 +3,7 @@ const { z } = require('zod');
 const { confirmHold } = require('../services/confirmService');
 const { cancelReservation } = require('../services/cancelService');
 const { AppError } = require('../middleware/errorHandler');
+const { STAFF_ROLES } = require('../middleware/auth');
 
 const uuidSchema = z.string().uuid('Invalid reservation ID');
 
@@ -128,8 +129,9 @@ function createReservationsRouter(pool) {
 
       const row = result.rows[0];
       const isOwner = row.user_id === req.user.id;
-      const isOrganiser = req.user.role === 'ADMIN' && row.organiser_id === req.user.id;
-      if (!isOwner && !isOrganiser) {
+      const isStaff = STAFF_ROLES.includes(req.user.role);
+      const isEventOrganiser = req.user.role === 'ORGANIZER' && row.organiser_id === req.user.id;
+      if (!isOwner && !isStaff && !isEventOrganiser) {
         throw new AppError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found');
       }
 

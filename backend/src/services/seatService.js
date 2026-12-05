@@ -1,5 +1,7 @@
 const { withTransaction } = require('../db');
 const { AppError } = require('../middleware/errorHandler');
+const { isPlatformAdminRole } = require('../middleware/auth');
+const { recordAuditLog } = require('./auditService');
 
 const DEFAULT_SEATS_PER_ROW = 10;
 
@@ -249,9 +251,13 @@ async function getEventSeatMap(dbClient, { eventId, callerUserId, nowTs = null, 
 }
 
 /**
- * Allows an organizer to enable or disable a specific seat on their event.
+ * Allows a platform admin (SUPER_ADMIN / ADMIN) or event-owning ORGANIZER
+ * to enable or disable a specific seat.
  */
-async function setSeatDisabledForOrganiser(pool, { eventId, organiserId, seatCode, isDisabled }) {
+async function setSeatDisabledForOrganiser(pool, { eventId, organiserId, actor = null, seatCode, isDisabled }) {
+  const actorId = actor?.id || organiserId;
+  const actorRole = actor?.role || 'ORGANIZER';
+
   return withTransaction(pool, async (client) => {
     const evRes = await client.query(
       'SELECT id, organiser_id FROM events WHERE id = $1 FOR UPDATE',
@@ -260,7 +266,7 @@ async function setSeatDisabledForOrganiser(pool, { eventId, organiserId, seatCod
     if (evRes.rows.length === 0) {
       throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
     }
-    if (evRes.rows[0].organiser_id !== organiserId) {
+    if (!isPlatformAdminRole(actorRole) && evRes.rows[0].organiser_id !== actorId) {
       throw new AppError(403, 'FORBIDDEN', 'You can only manage events you organize');
     }
 
@@ -300,6 +306,16 @@ async function setSeatDisabledForOrganiser(pool, { eventId, organiserId, seatCod
        RETURNING id, seat_code, row_label, seat_number, seat_index, category_name, price_cents, is_disabled`,
       [Boolean(isDisabled), seat.id]
     );
+
+    if (actor) {
+      await recordAuditLog(client, {
+        actor,
+        action: 'SEAT_STATUS_CHANGED',
+        targetType: 'seat',
+        targetId: `${eventId}:${seatCode}`,
+        details: { is_disabled: Boolean(isDisabled) },
+      });
+    }
     return updated.rows[0];
   });
 }

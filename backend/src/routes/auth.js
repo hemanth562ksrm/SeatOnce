@@ -62,9 +62,9 @@ function createAuthRouter(pool, config) {
       let result;
       try {
         result = await pool.query(
-          `INSERT INTO users (email, password_hash, name, role)
-           VALUES ($1, $2, $3, 'USER')
-           RETURNING id, email, name, role, avatar_url, created_at`,
+          `INSERT INTO users (email, password_hash, name, role, is_active)
+           VALUES ($1, $2, $3, 'USER', TRUE)
+           RETURNING id, email, name, role, is_active, avatar_url, created_at`,
           [email, passwordHash, name]
         );
       } catch (err) {
@@ -98,9 +98,9 @@ function createAuthRouter(pool, config) {
       let result;
       try {
         result = await pool.query(
-          `INSERT INTO users (email, password_hash, name, role)
-           VALUES ($1, $2, $3, 'ADMIN')
-           RETURNING id, email, name, role, avatar_url, created_at`,
+          `INSERT INTO users (email, password_hash, name, role, is_active)
+           VALUES ($1, $2, $3, 'ADMIN', TRUE)
+           RETURNING id, email, name, role, is_active, avatar_url, created_at`,
           [email, passwordHash, name]
         );
       } catch (err) {
@@ -123,7 +123,7 @@ function createAuthRouter(pool, config) {
       const { email, password, rememberMe } = loginSchema.parse(req.body);
 
       const result = await pool.query(
-        `SELECT id, email, name, role, avatar_url, password_hash, created_at
+        `SELECT id, email, name, role, is_active, avatar_url, password_hash, created_at
          FROM users
          WHERE email = $1`,
         [email]
@@ -139,11 +139,20 @@ function createAuthRouter(pool, config) {
         throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password');
       }
 
+      if (row.is_active === false) {
+        throw new AppError(
+          403,
+          'ACCOUNT_DEACTIVATED',
+          'Your account has been deactivated by an administrator'
+        );
+      }
+
       const user = {
         id: row.id,
         email: row.email,
         name: row.name,
         role: row.role,
+        is_active: row.is_active,
         avatar_url: row.avatar_url || null,
         created_at: row.created_at,
       };
@@ -167,10 +176,10 @@ function createAuthRouter(pool, config) {
     }
   });
 
-  router.get('/auth/me', requireAuth(config.jwtSecret), async (req, res, next) => {
+  router.get('/auth/me', requireAuth(config.jwtSecret, pool), async (req, res, next) => {
     try {
       const result = await pool.query(
-        `SELECT id, email, name, role, avatar_url, created_at
+        `SELECT id, email, name, role, is_active, avatar_url, created_at
          FROM users
          WHERE id = $1`,
         [req.user.id]

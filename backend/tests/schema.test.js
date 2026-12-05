@@ -28,6 +28,7 @@ describe('Schema and migrations', () => {
         '003_add_event_metadata.sql',
         '004_add_theatre_seats.sql',
         '005_platform_upgrade.sql',
+        '006_five_role_rbac.sql',
       ])
     );
   });
@@ -49,6 +50,9 @@ describe('Schema and migrations', () => {
         'reservation_seats',
         'idempotency_keys',
         'notifications',
+        'audit_logs',
+        'platform_settings',
+        'support_tickets',
         'schema_migrations',
       ])
     );

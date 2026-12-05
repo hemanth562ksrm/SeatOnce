@@ -16,7 +16,8 @@ const {
   deleteEventForOrganiser,
   updateSeatCategoriesForOrganiser,
 } = require('../services/adminService');
-const { requireRole } = require('../middleware/auth');
+const { requireRole, isPlatformAdminRole, EVENT_MANAGEMENT_ROLES } = require('../middleware/auth');
+const { recordAuditLog } = require('../services/auditService');
 const { AppError } = require('../middleware/errorHandler');
 
 const uuidSchema = z.string().uuid('Invalid event ID');
@@ -209,10 +210,10 @@ function createEventsRouter(pool, config) {
       }
     });
 
-  // ADMIN only: upload an event cover image (PNG / JPEG / WebP up to 2MB decoded)
+  // SUPER_ADMIN, ADMIN, or ORGANIZER: upload an event cover image (PNG / JPEG / WebP up to 2MB decoded)
   router.post(
     '/events/upload-image',
-    requireRole('ADMIN'),
+    requireRole(...EVENT_MANAGEMENT_ROLES),
     express.json({ limit: '4mb' }),
     async (req, res, next) => {
       try {
@@ -239,8 +240,8 @@ function createEventsRouter(pool, config) {
     }
   );
 
-  // ADMIN only: create event + generate theatre seats & tiers transactionally
-  router.post('/events', requireRole('ADMIN'), async (req, res, next) => {
+  // SUPER_ADMIN, ADMIN, or ORGANIZER: create event + generate theatre seats & tiers transactionally
+  router.post('/events', requireRole(...EVENT_MANAGEMENT_ROLES), async (req, res, next) => {
     try {
       const payload = createEventSchema.parse(req.body);
       const {
@@ -295,6 +296,13 @@ function createEventsRouter(pool, config) {
           seatTiers: seat_tiers || null,
           basePriceCents: resolvedBasePrice,
         });
+        await recordAuditLog(client, {
+          actor: req.user,
+          action: 'EVENT_CREATED',
+          targetType: 'event',
+          targetId: created.id,
+          details: { name: created.name, capacity: created.capacity },
+        });
         return getEventAvailability(client, created.id);
       });
 
@@ -312,6 +320,7 @@ function createEventsRouter(pool, config) {
       const updated = await updateEventForOrganiser(pool, {
         eventId,
         organiserId: req.user.id,
+        actor: req.user,
         ...data,
       });
       return res.status(200).json(updated);
@@ -320,17 +329,16 @@ function createEventsRouter(pool, config) {
     }
   }
 
-  // ADMIN + organizer only: update event metadata, pricing, or capacity
-  router.patch('/events/:id', requireRole('ADMIN'), handleUpdateEvent);
-  router.put('/events/:id', requireRole('ADMIN'), handleUpdateEvent);
+  router.patch('/events/:id', requireRole(...EVENT_MANAGEMENT_ROLES), handleUpdateEvent);
+  router.put('/events/:id', requireRole(...EVENT_MANAGEMENT_ROLES), handleUpdateEvent);
 
-  // ADMIN + organizer only: delete event if it has no reservations
-  router.delete('/events/:id', requireRole('ADMIN'), async (req, res, next) => {
+  router.delete('/events/:id', requireRole(...EVENT_MANAGEMENT_ROLES), async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
       const result = await deleteEventForOrganiser(pool, {
         eventId,
         organiserId: req.user.id,
+        actor: req.user,
       });
       return res.status(200).json(result);
     } catch (err) {
@@ -360,7 +368,11 @@ function createEventsRouter(pool, config) {
         location: typeof req.query.location === 'string' ? req.query.location : null,
         date: typeof req.query.date === 'string' ? req.query.date : null,
         sort: typeof req.query.sort === 'string' ? req.query.sort : 'upcoming',
-        includeUnpublished: req.user.role === 'ADMIN' && req.query.include_unpublished === 'true',
+        includeUnpublished:
+          EVENT_MANAGEMENT_ROLES.includes(req.user.role) &&
+          req.query.include_unpublished === 'true',
+        actorRole: req.user.role,
+        actorId: req.user.id,
       };
 
       const allMatching = await queryEventsAvailability(pool, { filters });
@@ -396,7 +408,8 @@ function createEventsRouter(pool, config) {
       }
       if (
         event.is_published === false &&
-        (req.user.role !== 'ADMIN' || event.organiser_id !== req.user.id)
+        !isPlatformAdminRole(req.user.role) &&
+        !(req.user.role === 'ORGANIZER' && event.organiser_id === req.user.id)
       ) {
         throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
       }
@@ -413,7 +426,8 @@ function createEventsRouter(pool, config) {
       if (
         !event ||
         (event.is_published === false &&
-          (req.user.role !== 'ADMIN' || event.organiser_id !== req.user.id))
+          !isPlatformAdminRole(req.user.role) &&
+          !(req.user.role === 'ORGANIZER' && event.organiser_id === req.user.id))
       ) {
         throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
       }
@@ -438,7 +452,7 @@ function createEventsRouter(pool, config) {
     }
   });
 
-  router.put('/events/:id/seat-categories', requireRole('ADMIN'), async (req, res, next) => {
+  router.put('/events/:id/seat-categories', requireRole(...EVENT_MANAGEMENT_ROLES), async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
       const { seat_tiers } = z
@@ -450,6 +464,7 @@ function createEventsRouter(pool, config) {
       const updated = await updateSeatCategoriesForOrganiser(pool, {
         eventId,
         organiserId: req.user.id,
+        actor: req.user,
         seatTiers: seat_tiers,
       });
       return res.status(200).json(updated);
@@ -458,7 +473,7 @@ function createEventsRouter(pool, config) {
     }
   });
 
-  router.patch('/events/:id/seats/:seatCode', requireRole('ADMIN'), async (req, res, next) => {
+  router.patch('/events/:id/seats/:seatCode', requireRole(...EVENT_MANAGEMENT_ROLES), async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
       const seatCode = z.string().trim().min(2).max(16).parse(req.params.seatCode).toUpperCase();
@@ -467,6 +482,7 @@ function createEventsRouter(pool, config) {
       const updated = await setSeatDisabledForOrganiser(pool, {
         eventId,
         organiserId: req.user.id,
+        actor: req.user,
         seatCode,
         isDisabled: is_disabled,
       });
@@ -498,15 +514,14 @@ function createEventsRouter(pool, config) {
   router.post('/events/:id/hold', handleHoldCreate);
   router.post('/events/:id/holds', handleHoldCreate);
 
-  // ADMIN + organizer only: reconcile report for an event they organize
-  router.get('/events/:id/reconcile', requireRole('ADMIN'), async (req, res, next) => {
+  router.get('/events/:id/reconcile', requireRole(...EVENT_MANAGEMENT_ROLES), async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
       const event = await getEventAvailability(pool, eventId);
       if (!event) {
         throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
       }
-      if (event.organiser_id !== req.user.id) {
+      if (!isPlatformAdminRole(req.user.role) && event.organiser_id !== req.user.id) {
         throw new AppError(403, 'FORBIDDEN', 'You can only reconcile events you organize');
       }
 

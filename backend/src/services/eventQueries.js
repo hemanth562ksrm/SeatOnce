@@ -94,6 +94,9 @@ async function queryEventsAvailability(dbClient, { eventId = null, nowTs = null,
 
   if (!filters.includeUnpublished) {
     conditions.push('e.is_published = TRUE');
+  } else if (filters.actorRole === 'ORGANIZER' && filters.actorId) {
+    params.push(filters.actorId);
+    conditions.push(`(e.is_published = TRUE OR e.organiser_id = $${idx++})`);
   }
 
   if (filters.q) {

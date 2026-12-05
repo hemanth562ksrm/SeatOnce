@@ -1,6 +1,11 @@
 const express = require('express');
 const { z } = require('zod');
-const { requireRole } = require('../middleware/auth');
+const {
+  ALL_ROLES,
+  EVENT_MANAGEMENT_ROLES,
+  STAFF_ROLES,
+  requireRole,
+} = require('../middleware/auth');
 const {
   listOrganiserEventsWithStats,
   getOrganiserEventReservations,
@@ -10,95 +15,121 @@ const {
   getOrganiserAnalytics,
   cancelReservationForOrganiser,
   listPlatformUsersWithStats,
+  createPlatformUser,
+  updatePlatformUser,
+  getPlatformSettings,
+  updatePlatformSettings,
 } = require('../services/adminService');
+const { listAuditLogs } = require('../services/auditService');
 
-const uuidSchema = z.string().uuid('Invalid event ID');
+const uuidSchema = z.string().uuid('Invalid ID');
 
-function createAdminRouter(pool) {
+const createUserSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  name: z.string().trim().min(1, 'Name is required').max(200),
+  role: z.enum(ALL_ROLES).default('USER'),
+});
+
+const updateUserSchema = z
+  .object({
+    name: z.string().trim().min(1).max(200).optional(),
+    role: z.enum(ALL_ROLES).optional(),
+    is_active: z.boolean().optional(),
+  })
+  .refine((d) => Object.values(d).some((v) => v !== undefined), {
+    message: 'Provide at least one field to update',
+  });
+
+const settingsSchema = z.object({
+  site_name: z.string().trim().min(2).max(80).optional(),
+  support_email: z.string().trim().email().max(254).optional(),
+  maintenance_mode: z.boolean().optional(),
+  default_hold_ttl_seconds: z.number().int().min(10).max(3600).optional(),
+  default_max_per_hold: z.number().int().min(1).max(50).optional(),
+});
+
+function createAdminRouter(pool, config = { bcryptRounds: 10 }) {
   const router = express.Router();
 
-  router.use('/admin', requireRole('ADMIN'));
-
-  router.get('/admin/dashboard', async (req, res, next) => {
-    try {
-      const data = await getOrganiserDashboard(pool, req.user.id);
-      return res.status(200).json(data);
-    } catch (err) {
-      return next(err);
+  // Dashboard & managed events: SUPER_ADMIN, ADMIN, ORGANIZER (SUPPORT_STAFF & USER forbidden)
+  router.get(
+    '/admin/dashboard',
+    requireRole(...EVENT_MANAGEMENT_ROLES),
+    async (req, res, next) => {
+      try {
+        const data = await getOrganiserDashboard(pool, req.user);
+        return res.status(200).json(data);
+      } catch (err) {
+        return next(err);
+      }
     }
-  });
+  );
 
-  router.get('/admin/events', async (req, res, next) => {
-    try {
-      const data = await listOrganiserEventsWithStats(pool, req.user.id);
-      return res.status(200).json(data);
-    } catch (err) {
-      return next(err);
+  router.get(
+    '/admin/events',
+    requireRole(...EVENT_MANAGEMENT_ROLES),
+    async (req, res, next) => {
+      try {
+        const data = await listOrganiserEventsWithStats(pool, req.user);
+        return res.status(200).json(data);
+      } catch (err) {
+        return next(err);
+      }
     }
-  });
+  );
 
-  router.get('/admin/events/:id/reservations', async (req, res, next) => {
-    try {
-      const eventId = uuidSchema.parse(req.params.id);
-      const data = await getOrganiserEventReservations(pool, {
-        eventId,
-        organiserId: req.user.id,
-      });
-      return res.status(200).json(data);
-    } catch (err) {
-      return next(err);
+  router.get(
+    '/admin/events/:id/reservations',
+    requireRole('SUPER_ADMIN', 'ADMIN', 'ORGANIZER', 'SUPPORT_STAFF'),
+    async (req, res, next) => {
+      try {
+        const eventId = uuidSchema.parse(req.params.id);
+        const data = await getOrganiserEventReservations(pool, {
+          eventId,
+          organiserId: req.user.id,
+          actor: req.user,
+        });
+        return res.status(200).json(data);
+      } catch (err) {
+        return next(err);
+      }
     }
-  });
+  );
 
-  router.get('/admin/bookings', async (req, res, next) => {
-    try {
-      const query = z
-        .object({
-          event_id: z.string().uuid().optional(),
-          status: z.enum(['held', 'confirmed', 'cancelled', 'expired']).optional(),
-          q: z.string().max(100).optional(),
-          from: z.string().optional(),
-          to: z.string().optional(),
-          page: z.coerce.number().int().min(1).default(1),
-          limit: z.coerce.number().int().min(1).max(100).default(20),
-        })
-        .parse(req.query);
+  // Bookings search & cancellation: SUPER_ADMIN, ADMIN, ORGANIZER (own events), SUPPORT_STAFF
+  router.get(
+    '/admin/bookings',
+    requireRole('SUPER_ADMIN', 'ADMIN', 'ORGANIZER', 'SUPPORT_STAFF'),
+    async (req, res, next) => {
+      try {
+        const query = z
+          .object({
+            event_id: z.string().uuid().optional(),
+            status: z.enum(['held', 'confirmed', 'cancelled', 'expired']).optional(),
+            q: z.string().max(100).optional(),
+            from: z.string().optional(),
+            to: z.string().optional(),
+            page: z.coerce.number().int().min(1).default(1),
+            limit: z.coerce.number().int().min(1).max(100).default(20),
+          })
+          .parse(req.query);
 
-      const data = await listOrganiserBookings(pool, req.user.id, {
-        eventId: query.event_id || null,
-        status: query.status || null,
-        q: query.q || null,
-        from: query.from || null,
-        to: query.to || null,
-        page: query.page,
-        limit: query.limit,
-      });
-      return res.status(200).json(data);
-    } catch (err) {
-      return next(err);
+        const data = await listOrganiserBookings(pool, req.user, {
+          eventId: query.event_id || null,
+          status: query.status || null,
+          q: query.q || null,
+          from: query.from || null,
+          to: query.to || null,
+          page: query.page,
+          limit: query.limit,
+        });
+        return res.status(200).json(data);
+      } catch (err) {
+        return next(err);
+      }
     }
-  });
-
-  router.get('/admin/customers', async (req, res, next) => {
-    try {
-      const q = typeof req.query.q === 'string' ? req.query.q : null;
-      const data = await listOrganiserCustomers(pool, req.user.id, { q });
-      return res.status(200).json(data);
-    } catch (err) {
-      return next(err);
-    }
-  });
-
-  router.get('/admin/users', async (req, res, next) => {
-    try {
-      const q = typeof req.query.q === 'string' ? req.query.q : null;
-      const role = req.query.role === 'ADMIN' || req.query.role === 'USER' ? req.query.role : null;
-      const data = await listPlatformUsersWithStats(pool, { q, role });
-      return res.status(200).json(data);
-    } catch (err) {
-      return next(err);
-    }
-  });
+  );
 
   async function handleAdminCancel(req, res, next) {
     try {
@@ -106,6 +137,7 @@ function createAdminRouter(pool) {
       const updated = await cancelReservationForOrganiser(pool, {
         reservationId,
         organiserId: req.user.id,
+        actor: req.user,
       });
       return res.status(200).json(updated);
     } catch (err) {
@@ -113,27 +145,171 @@ function createAdminRouter(pool) {
     }
   }
 
-  router.post('/admin/bookings/:id/cancel', handleAdminCancel);
-  router.post('/admin/reservations/:id/cancel', handleAdminCancel);
+  router.post(
+    '/admin/bookings/:id/cancel',
+    requireRole('SUPER_ADMIN', 'ADMIN', 'ORGANIZER', 'SUPPORT_STAFF'),
+    handleAdminCancel
+  );
+  router.post(
+    '/admin/reservations/:id/cancel',
+    requireRole('SUPER_ADMIN', 'ADMIN', 'ORGANIZER', 'SUPPORT_STAFF'),
+    handleAdminCancel
+  );
 
-  router.get('/admin/analytics', async (req, res, next) => {
-    try {
-      const query = z
-        .object({
-          from: z.string().optional(),
-          to: z.string().optional(),
-        })
-        .parse(req.query);
-
-      const data = await getOrganiserAnalytics(pool, req.user.id, {
-        from: query.from || null,
-        to: query.to || null,
-      });
-      return res.status(200).json(data);
-    } catch (err) {
-      return next(err);
+  // Customer & User visibility: SUPER_ADMIN, ADMIN, SUPPORT_STAFF (ORGANIZER & USER forbidden)
+  router.get(
+    '/admin/customers',
+    requireRole(...STAFF_ROLES),
+    async (req, res, next) => {
+      try {
+        const q = typeof req.query.q === 'string' ? req.query.q : null;
+        const data = await listOrganiserCustomers(pool, req.user, { q });
+        return res.status(200).json(data);
+      } catch (err) {
+        return next(err);
+      }
     }
-  });
+  );
+
+  router.get(
+    '/admin/users',
+    requireRole(...STAFF_ROLES),
+    async (req, res, next) => {
+      try {
+        const q = typeof req.query.q === 'string' ? req.query.q : null;
+        const role = ALL_ROLES.includes(req.query.role) ? req.query.role : null;
+        const data = await listPlatformUsersWithStats(pool, { q, role });
+        return res.status(200).json(data);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // Create any account role: STRICTLY SUPER_ADMIN only
+  router.post(
+    '/admin/users',
+    requireRole('SUPER_ADMIN'),
+    async (req, res, next) => {
+      try {
+        const payload = createUserSchema.parse(req.body);
+        const created = await createPlatformUser(pool, {
+          actor: req.user,
+          ...payload,
+          bcryptRounds: config.bcryptRounds || 10,
+        });
+        return res.status(201).json({ user: created });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // Update user / assign-revoke roles:
+  // SUPER_ADMIN can edit any account & role; ADMIN can edit only USER customers (never role/ADMIN/SUPER_ADMIN)
+  router.patch(
+    '/admin/users/:id',
+    requireRole('SUPER_ADMIN', 'ADMIN'),
+    async (req, res, next) => {
+      try {
+        const targetUserId = uuidSchema.parse(req.params.id);
+        const data = updateUserSchema.parse(req.body);
+        const updated = await updatePlatformUser(pool, {
+          actor: req.user,
+          targetUserId,
+          ...data,
+        });
+        return res.status(200).json({ user: updated });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // Analytics & financial reports: SUPER_ADMIN, ADMIN, ORGANIZER (SUPPORT_STAFF & USER forbidden)
+  router.get(
+    '/admin/analytics',
+    requireRole(...EVENT_MANAGEMENT_ROLES),
+    async (req, res, next) => {
+      try {
+        const query = z
+          .object({
+            from: z.string().optional(),
+            to: z.string().optional(),
+          })
+          .parse(req.query);
+
+        const data = await getOrganiserAnalytics(pool, req.user, {
+          from: query.from || null,
+          to: query.to || null,
+        });
+        return res.status(200).json(data);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // Audit Logs: STRICTLY SUPER_ADMIN only
+  router.get(
+    '/admin/audit-logs',
+    requireRole('SUPER_ADMIN'),
+    async (req, res, next) => {
+      try {
+        const query = z
+          .object({
+            action: z.string().max(80).optional(),
+            actor_role: z.enum(ALL_ROLES).optional(),
+            q: z.string().max(100).optional(),
+            page: z.coerce.number().int().min(1).default(1),
+            limit: z.coerce.number().int().min(1).max(100).default(25),
+          })
+          .parse(req.query);
+
+        const data = await listAuditLogs(pool, {
+          action: query.action || null,
+          actorRole: query.actor_role || null,
+          q: query.q || null,
+          page: query.page,
+          limit: query.limit,
+        });
+        return res.status(200).json(data);
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // Platform Settings: STRICTLY SUPER_ADMIN only
+  router.get(
+    '/admin/settings',
+    requireRole('SUPER_ADMIN'),
+    async (_req, res, next) => {
+      try {
+        const settings = await getPlatformSettings(pool);
+        return res.status(200).json({ settings });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  router.put(
+    '/admin/settings',
+    requireRole('SUPER_ADMIN'),
+    async (req, res, next) => {
+      try {
+        const data = settingsSchema.parse(req.body);
+        const settings = await updatePlatformSettings(pool, {
+          actor: req.user,
+          ...data,
+        });
+        return res.status(200).json({ settings });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
 
   return router;
 }

@@ -1,6 +1,17 @@
 const TOKEN_KEY = 'seatonce_token';
 const USER_KEY = 'seatonce_user';
 
+export const ADMIN_CONSOLE_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ORGANIZER', 'SUPPORT_STAFF'];
+export const EVENT_MANAGER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'ORGANIZER'];
+
+const ROLE_LABELS = {
+  SUPER_ADMIN: 'Super Admin',
+  ADMIN: 'Administrator',
+  ORGANIZER: 'Event Organizer',
+  SUPPORT_STAFF: 'Support Staff',
+  USER: 'Member',
+};
+
 function readStored(key) {
   return sessionStorage.getItem(key) || localStorage.getItem(key) || '';
 }
@@ -22,16 +33,27 @@ export function getUser() {
   return memoryUser;
 }
 
+export function getRole() {
+  return memoryUser?.role || 'USER';
+}
+
 export function isLoggedIn() {
   return Boolean(memoryToken && memoryUser);
 }
 
+export function isPlatformAdmin() {
+  return Boolean(isLoggedIn() && (memoryUser.role === 'SUPER_ADMIN' || memoryUser.role === 'ADMIN'));
+}
+
 export function isAdmin() {
-  return Boolean(isLoggedIn() && memoryUser.role === 'ADMIN');
+  return Boolean(isLoggedIn() && ADMIN_CONSOLE_ROLES.includes(memoryUser.role));
 }
 
 export function getHomeForRole(user = memoryUser) {
-  return user && user.role === 'ADMIN' ? '/admin/dashboard.html' : '/dashboard.html';
+  const role = user?.role || 'USER';
+  if (role === 'SUPPORT_STAFF') return '/admin/dashboard.html#support';
+  if (ADMIN_CONSOLE_ROLES.includes(role)) return '/admin/dashboard.html';
+  return '/dashboard.html';
 }
 
 export function setSession({ token, user, rememberMe = false }) {
@@ -74,6 +96,15 @@ export function requireAdmin() {
   return true;
 }
 
+export function requireRoles(...allowedRoles) {
+  if (!requireAuth()) return false;
+  if (!allowedRoles.includes(getRole())) {
+    window.location.replace(getHomeForRole());
+    return false;
+  }
+  return true;
+}
+
 const ICONS = {
   seat: 'M5 10V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4M4 10h16a1 1 0 0 1 1 1v4H3v-4a1 1 0 0 1 1-1ZM5 15v5M19 15v5',
   dashboard: 'M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
@@ -82,9 +113,11 @@ const ICONS = {
   bookings: 'M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2M9 5a2 2 0 0 0 2 2h2a2 2 0 0 0 2-2',
   seats: 'M4 11V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3v4M3 11h18v5H3v-5ZM6 16v4M18 16v4',
   customers: 'M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM23 21v-2a4 4 0 0 0-3-3.87',
+  support: 'M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z',
   calendar: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
   analytics: 'M18 20V10M12 20V4M6 20v-6',
   finance: 'M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6',
+  audit: 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M16 13H8M16 17H8',
   settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33',
   logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   bell: 'M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0',
@@ -111,6 +144,64 @@ export function createNavIcon(name, className = '') {
   return svg;
 }
 
+export function getMenuForRole(role) {
+  if (role === 'SUPER_ADMIN') {
+    return [
+      { key: 'overview', label: 'Dashboard', icon: 'dashboard', href: '/admin/dashboard.html#overview' },
+      { key: 'events', label: 'Events', icon: 'events', href: '/admin/dashboard.html#events' },
+      { key: 'add-event', label: 'Add New Event', icon: 'add', href: '/admin/dashboard.html#add-event' },
+      { key: 'bookings', label: 'Bookings', icon: 'bookings', href: '/admin/dashboard.html#bookings' },
+      { key: 'seats', label: 'Seat Management', icon: 'seats', href: '/admin/dashboard.html#seats' },
+      { key: 'customers', label: 'Users & Roles', icon: 'customers', href: '/admin/dashboard.html#customers' },
+      { key: 'support', label: 'Support Desk', icon: 'support', href: '/admin/dashboard.html#support' },
+      { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/admin/dashboard.html#calendar' },
+      { key: 'analytics', label: 'Analytics', icon: 'analytics', href: '/admin/dashboard.html#analytics' },
+      { key: 'reports', label: 'Financial Reports', icon: 'finance', href: '/admin/dashboard.html#reports' },
+      { key: 'audit-logs', label: 'Audit Logs', icon: 'audit', href: '/admin/dashboard.html#audit-logs' },
+      { key: 'settings', label: 'Platform Settings', icon: 'settings', href: '/admin/dashboard.html#settings' },
+    ];
+  }
+  if (role === 'ADMIN') {
+    return [
+      { key: 'overview', label: 'Dashboard', icon: 'dashboard', href: '/admin/dashboard.html#overview' },
+      { key: 'events', label: 'Events', icon: 'events', href: '/admin/dashboard.html#events' },
+      { key: 'add-event', label: 'Add New Event', icon: 'add', href: '/admin/dashboard.html#add-event' },
+      { key: 'bookings', label: 'Bookings', icon: 'bookings', href: '/admin/dashboard.html#bookings' },
+      { key: 'seats', label: 'Seat Management', icon: 'seats', href: '/admin/dashboard.html#seats' },
+      { key: 'customers', label: 'Customers & Users', icon: 'customers', href: '/admin/dashboard.html#customers' },
+      { key: 'support', label: 'Support Desk', icon: 'support', href: '/admin/dashboard.html#support' },
+      { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/admin/dashboard.html#calendar' },
+      { key: 'analytics', label: 'Analytics', icon: 'analytics', href: '/admin/dashboard.html#analytics' },
+      { key: 'reports', label: 'Financial Reports', icon: 'finance', href: '/admin/dashboard.html#reports' },
+    ];
+  }
+  if (role === 'ORGANIZER') {
+    return [
+      { key: 'overview', label: 'Organizer Dashboard', icon: 'dashboard', href: '/admin/dashboard.html#overview' },
+      { key: 'events', label: 'My Events', icon: 'events', href: '/admin/dashboard.html#events' },
+      { key: 'add-event', label: 'Add New Event', icon: 'add', href: '/admin/dashboard.html#add-event' },
+      { key: 'bookings', label: 'Event Bookings', icon: 'bookings', href: '/admin/dashboard.html#bookings' },
+      { key: 'seats', label: 'Seats & Pricing', icon: 'seats', href: '/admin/dashboard.html#seats' },
+      { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/admin/dashboard.html#calendar' },
+      { key: 'analytics', label: 'Event Analytics', icon: 'analytics', href: '/admin/dashboard.html#analytics' },
+    ];
+  }
+  if (role === 'SUPPORT_STAFF') {
+    return [
+      { key: 'support', label: 'Support Desk', icon: 'support', href: '/admin/dashboard.html#support' },
+      { key: 'bookings', label: 'Bookings Lookup', icon: 'bookings', href: '/admin/dashboard.html#bookings' },
+      { key: 'customers', label: 'Customers Lookup', icon: 'customers', href: '/admin/dashboard.html#customers' },
+      { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/admin/dashboard.html#calendar' },
+    ];
+  }
+  return [
+    { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: '/dashboard.html' },
+    { key: 'events', label: 'Browse Events', icon: 'events', href: '/events.html' },
+    { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/calendar.html' },
+    { key: 'my-bookings', label: 'My Bookings', icon: 'bookings', href: '/my-bookings.html' },
+  ];
+}
+
 export function renderNavbar(activePage = '') {
   const header = document.getElementById('navbar');
   if (!header) return;
@@ -129,8 +220,7 @@ export function renderNavbar(activePage = '') {
   mark.appendChild(createNavIcon('seat', 'brand-icon'));
   const brandText = document.createElement('span');
   brandText.textContent = 'SeatOnce';
-  brand.appendChild(mark);
-  brand.appendChild(brandText);
+  brand.append(mark, brandText);
   inner.appendChild(brand);
 
   const toggleBtn = document.createElement('button');
@@ -155,18 +245,14 @@ export function renderNavbar(activePage = '') {
 
   if (isLoggedIn()) {
     const user = getUser();
-    if (isAdmin()) {
-      addLink('/admin/dashboard.html', 'Admin Dashboard', 'admin');
-    } else {
-      addLink('/dashboard.html', 'Dashboard', 'dashboard');
-    }
+    addLink(getHomeForRole(user), isAdmin() ? 'Console' : 'Dashboard', 'dashboard');
     addLink('/events.html', 'Events', 'events');
     addLink('/calendar.html', 'Calendar', 'calendar');
     addLink('/my-bookings.html', 'My bookings', 'my-bookings');
 
     const userChip = document.createElement('span');
     userChip.className = 'nav-user';
-    userChip.textContent = user.name || user.email;
+    userChip.textContent = `${user.name || user.email} (${ROLE_LABELS[user.role] || user.role})`;
     nav.appendChild(userChip);
 
     const logoutBtn = document.createElement('button');
@@ -196,10 +282,6 @@ export function renderNavbar(activePage = '') {
   header.appendChild(inner);
 }
 
-/**
- * Renders the full responsive SaaS App Shell (Sidebar + Topbar + Notifications)
- * around a root container (`#app-shell-root`) or binds into existing shell slots.
- */
 export function renderAppShell({
   activeKey = 'dashboard',
   pageTitle = 'SeatOnce',
@@ -212,7 +294,8 @@ export function renderAppShell({
   const topbarEl = document.getElementById('app-topbar');
   const backdropEl = document.getElementById('sidebar-backdrop');
   const user = getUser() || { name: 'User', email: '', role: 'USER' };
-  const adminMode = isAdmin();
+  const role = user.role || 'USER';
+  const consoleUser = ADMIN_CONSOLE_ROLES.includes(role);
 
   if (sidebarEl) {
     sidebarEl.textContent = '';
@@ -232,7 +315,7 @@ export function renderAppShell({
 
     const rolePill = document.createElement('span');
     rolePill.className = 'role-pill';
-    rolePill.textContent = user.role;
+    rolePill.textContent = role;
     head.appendChild(rolePill);
     sidebarEl.appendChild(head);
 
@@ -240,29 +323,9 @@ export function renderAppShell({
     nav.className = 'sidebar-nav';
     nav.setAttribute('aria-label', 'Sidebar navigation');
 
-    const adminItems = [
-      { key: 'overview', label: 'Dashboard', icon: 'dashboard', href: '/admin/dashboard.html#overview' },
-      { key: 'events', label: 'Events', icon: 'events', href: '/admin/dashboard.html#events' },
-      { key: 'add-event', label: 'Add New Event', icon: 'add', href: '/admin/dashboard.html#add-event' },
-      { key: 'bookings', label: 'Bookings', icon: 'bookings', href: '/admin/dashboard.html#bookings' },
-      { key: 'seats', label: 'Seat Management', icon: 'seats', href: '/admin/dashboard.html#seats' },
-      { key: 'customers', label: 'Customers', icon: 'customers', href: '/admin/dashboard.html#customers' },
-      { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/admin/dashboard.html#calendar' },
-      { key: 'analytics', label: 'Analytics', icon: 'analytics', href: '/admin/dashboard.html#analytics' },
-      { key: 'reports', label: 'Financial Reports', icon: 'finance', href: '/admin/dashboard.html#reports' },
-      { key: 'settings', label: 'Settings', icon: 'settings', href: '/admin/dashboard.html#settings' },
-    ];
-
-    const userItems = [
-      { key: 'dashboard', label: 'Dashboard', icon: 'dashboard', href: '/dashboard.html' },
-      { key: 'events', label: 'Browse Events', icon: 'events', href: '/events.html' },
-      { key: 'calendar', label: 'Calendar', icon: 'calendar', href: '/calendar.html' },
-      { key: 'my-bookings', label: 'My Bookings', icon: 'bookings', href: '/my-bookings.html' },
-    ];
-
-    const items = adminMode ? adminItems : userItems;
+    const items = getMenuForRole(role);
     for (const item of items) {
-      if (adminMode && onAdminSection) {
+      if (consoleUser && onAdminSection) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `sidebar-item${activeKey === item.key ? ' active' : ''}`;
@@ -283,16 +346,16 @@ export function renderAppShell({
       }
     }
 
-    if (adminMode) {
+    if (consoleUser) {
       const divider = document.createElement('div');
       divider.className = 'sidebar-section-label';
-      divider.textContent = 'Public Catalog';
+      divider.textContent = 'Public Event App';
       nav.appendChild(divider);
 
       const browseLink = document.createElement('a');
       browseLink.href = '/events.html';
       browseLink.className = `sidebar-item${activeKey === 'public-events' ? ' active' : ''}`;
-      browseLink.append(createNavIcon('events'), document.createTextNode('Public Event View'));
+      browseLink.append(createNavIcon('events'), document.createTextNode('Browse Public Events'));
       nav.appendChild(browseLink);
     }
 
@@ -369,7 +432,6 @@ export function renderAppShell({
       right.appendChild(searchBox);
     }
 
-    // Notifications Bell + Dropdown Popover
     const notifWrap = document.createElement('div');
     notifWrap.className = 'notif-wrap';
     const bellBtn = document.createElement('button');
@@ -453,9 +515,7 @@ export function renderAppShell({
       e.stopPropagation();
       const willOpen = popover.classList.contains('hidden');
       popover.classList.toggle('hidden');
-      if (willOpen) {
-        await refreshNotifications();
-      }
+      if (willOpen) await refreshNotifications();
     });
 
     readAllBtn.addEventListener('click', async () => {
@@ -475,7 +535,6 @@ export function renderAppShell({
     refreshNotifications();
     setInterval(refreshNotifications, 15000);
 
-    // Profile chip
     const initials = (user.name || user.email || 'U')
       .split(/\s+/)
       .slice(0, 2)
@@ -493,7 +552,7 @@ export function renderAppShell({
     pName.textContent = user.name || user.email;
     const pRole = document.createElement('span');
     pRole.className = 'profile-role';
-    pRole.textContent = user.role === 'ADMIN' ? 'Administrator' : 'Member';
+    pRole.textContent = ROLE_LABELS[role] || role;
     meta.append(pName, pRole);
     chip.append(av, meta);
     right.appendChild(chip);

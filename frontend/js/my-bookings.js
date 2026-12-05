@@ -30,9 +30,11 @@ const listEl = document.getElementById('bookings-list');
 const tabHeld = document.getElementById('tab-held');
 const tabConfirmed = document.getElementById('tab-confirmed');
 const tabHistory = document.getElementById('tab-history');
+const tabSupport = document.getElementById('tab-support');
 
 let activeTab = 'held';
 let allReservations = [];
+let myTickets = [];
 let activeCountdowns = [];
 
 function generateUuid() {
@@ -78,6 +80,81 @@ function updateTabCounts() {
   tabHeld.textContent = `Active holds (${heldCount})`;
   tabConfirmed.textContent = `Bookings (${confirmedCount})`;
   tabHistory.textContent = `History (${historyCount})`;
+  if (tabSupport) tabSupport.textContent = `Support (${myTickets.length})`;
+}
+
+function openSupportRequestModal(reservation = null) {
+  const subjIn = el('input', {
+    className: 'input',
+    type: 'text',
+    required: true,
+    minlength: '3',
+    maxlength: '160',
+    value: reservation ? `Help with ${reservation.booking_code || reservation.event_name}` : '',
+    placeholder: 'e.g., Seat hold issue or cancellation help',
+  });
+  const msgIn = el('textarea', {
+    className: 'input',
+    required: true,
+    minlength: '5',
+    maxlength: '2000',
+    placeholder: 'Describe how our support team can help you...',
+  });
+  const submitBtn = el('button', { type: 'submit', className: 'btn btn-primary', text: 'Submit Request' });
+  const cancelBtn = el('button', { type: 'button', className: 'btn btn-secondary', text: 'Close' });
+
+  const form = el('form', { className: 'form-grid' }, [
+    el('div', { className: 'field' }, [el('label', { text: 'Subject' }), subjIn]),
+    el('div', { className: 'field' }, [el('label', { text: 'Message' }), msgIn]),
+    el('div', { className: 'modal-actions' }, [cancelBtn, submitBtn]),
+  ]);
+
+  const dialog = el('div', { className: 'modal-dialog', role: 'dialog', 'aria-modal': 'true' }, [
+    el('h2', { className: 'card-title', text: 'Request Customer Support' }),
+    reservation
+      ? el('p', {
+          className: 'small muted',
+          text: `Booking: ${reservation.booking_code || reservation.id} (${reservation.event_name})`,
+        })
+      : null,
+    form,
+  ]);
+  const backdrop = el('div', { className: 'modal-backdrop' }, dialog);
+  const close = () => backdrop.remove();
+  cancelBtn.addEventListener('click', close);
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    setButtonLoading(submitBtn, true, 'Submitting...');
+    try {
+      await apiRequest('/api/support/tickets', {
+        method: 'POST',
+        body: JSON.stringify({
+          reservation_id: reservation ? reservation.id : null,
+          subject: subjIn.value.trim(),
+          message: msgIn.value.trim(),
+        }),
+      });
+      close();
+      showToast('Support request submitted!', 'success');
+      activeTab = 'support';
+      for (const b of [tabHeld, tabConfirmed, tabHistory, tabSupport]) {
+        if (!b) continue;
+        const active = b === tabSupport;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      }
+      await loadBookings();
+    } catch (err) {
+      showToast(err.message, 'error');
+      setButtonLoading(submitBtn, false);
+    }
+  });
+
+  document.body.appendChild(backdrop);
 }
 
 function getFiltered() {
@@ -90,8 +167,51 @@ function renderList() {
   stopAllCountdowns();
   updateTabCounts();
 
-  const items = getFiltered();
   listEl.textContent = '';
+
+  if (activeTab === 'support') {
+    listEl.appendChild(
+      el('div', { style: 'display: flex; justify-content: flex-end;' }, [
+        el('button', {
+          type: 'button',
+          className: 'btn btn-primary btn-sm',
+          text: '+ New Support Request',
+          onClick: () => openSupportRequestModal(null),
+        }),
+      ])
+    );
+    if (!myTickets.length) {
+      const box = el('div');
+      renderEmptyState(box, {
+        message: 'You have not submitted any support requests.',
+        ctaText: 'Create support request',
+        onCtaClick: () => openSupportRequestModal(null),
+      });
+      listEl.appendChild(box);
+      return;
+    }
+    for (const t of myTickets) {
+      listEl.appendChild(
+        el('article', { className: 'card stack-sm' }, [
+          el('div', { className: 'event-card-top' }, [
+            el('strong', { text: t.subject }),
+            el('span', { className: t.status === 'resolved' || t.status === 'closed' ? 'badge badge-success' : 'badge badge-warning', text: t.status.replace('_', ' ').toUpperCase() }),
+          ]),
+          t.booking_code
+            ? el('span', { className: 'small mono muted', text: `Booking: ${t.booking_code}` })
+            : null,
+          el('p', { className: 'small', style: 'margin: 0;', text: t.message }),
+          t.staff_notes
+            ? el('div', { className: 'form-info-box', text: `Support Reply: ${t.staff_notes}` })
+            : null,
+          el('span', { className: 'small muted', text: `Submitted ${formatEventDate(t.created_at)}` }),
+        ])
+      );
+    }
+    return;
+  }
+
+  const items = getFiltered();
 
   if (!items.length) {
     const emptyMsgs = {
@@ -130,6 +250,13 @@ function renderList() {
       onClick: () => openBookingDetailModal(r, getUser()),
     });
 
+    const helpBtn = el('button', {
+      type: 'button',
+      className: 'btn btn-ghost btn-sm',
+      text: 'Support',
+      onClick: () => openSupportRequestModal(r),
+    });
+
     const mainChildren = [
       el('div', { style: 'display: flex; align-items: center; gap: 10px; flex-wrap: wrap;' }, [
         el('a', {
@@ -150,7 +277,7 @@ function renderList() {
           Array.isArray(r.seat_ids) && r.seat_ids.length > 0 ? ` (${r.seat_ids.join(', ')})` : ''
         } · Booking Value: ${formatCurrency(r.total_amount_cents || 0)}`,
       }),
-      el('div', { className: 'ref-row' }, [copyBtn, detailsBtn]),
+      el('div', { className: 'ref-row' }, [copyBtn, detailsBtn, helpBtn]),
     ];
 
     const actionChildren = [];
@@ -265,18 +392,22 @@ function renderList() {
 async function loadBookings({ silent = false } = {}) {
   if (!silent) renderSkeletonGrid(listEl, 3);
   try {
-    const data = await apiRequest('/api/my/reservations');
-    allReservations = data.reservations || [];
+    const [resData, ticketData] = await Promise.all([
+      apiRequest('/api/my/reservations'),
+      apiRequest('/api/support/tickets'),
+    ]);
+    allReservations = resData.reservations || [];
+    myTickets = ticketData.tickets || [];
     renderList();
   } catch (err) {
     if (!silent) showToast(err.message, 'error');
   }
 }
 
-for (const tabBtn of [tabHeld, tabConfirmed, tabHistory]) {
+for (const tabBtn of [tabHeld, tabConfirmed, tabHistory, tabSupport].filter(Boolean)) {
   tabBtn.addEventListener('click', () => {
     activeTab = tabBtn.dataset.tab;
-    for (const b of [tabHeld, tabConfirmed, tabHistory]) {
+    for (const b of [tabHeld, tabConfirmed, tabHistory, tabSupport].filter(Boolean)) {
       const active = b === tabBtn;
       b.classList.toggle('active', active);
       b.setAttribute('aria-selected', active ? 'true' : 'false');

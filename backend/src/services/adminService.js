@@ -1,5 +1,7 @@
+const bcrypt = require('bcrypt');
 const { withTransaction } = require('../db');
 const { AppError } = require('../middleware/errorHandler');
+const { isPlatformAdminRole } = require('../middleware/auth');
 const { getEventAvailability } = require('./eventQueries');
 const {
   expireStaleHoldsForEvent,
@@ -7,16 +9,24 @@ const {
   syncEventSeatCategories,
 } = require('./seatService');
 const { createNotification } = require('./notificationService');
+const { recordAuditLog } = require('./auditService');
+
+function canManageTargetEvent(actorRole, actorId, eventOrganiserId) {
+  if (isPlatformAdminRole(actorRole)) return true;
+  if (actorRole === 'ORGANIZER' && eventOrganiserId === actorId) return true;
+  return false;
+}
 
 /**
- * Updates an event's metadata, capacity, and optional pricing tiers for its organizer.
- * Locks the event row FOR UPDATE and prevents reducing capacity below active seats in use.
+ * Updates an event's metadata, capacity, and optional pricing tiers.
+ * SUPER_ADMIN / ADMIN can manage any event; ORGANIZER only their own.
  */
 async function updateEventForOrganiser(
   pool,
   {
     eventId,
     organiserId,
+    actor = null,
     name,
     capacity,
     category,
@@ -31,6 +41,9 @@ async function updateEventForOrganiser(
     seat_tiers,
   }
 ) {
+  const actorId = actor?.id || organiserId;
+  const actorRole = actor?.role || 'ORGANIZER';
+
   return withTransaction(pool, async (client) => {
     const evRes = await client.query(
       `SELECT id, name, capacity, organiser_id, category, description, venue,
@@ -46,7 +59,7 @@ async function updateEventForOrganiser(
     }
 
     const current = evRes.rows[0];
-    if (current.organiser_id !== organiserId) {
+    if (!canManageTargetEvent(actorRole, actorId, current.organiser_id)) {
       throw new AppError(403, 'FORBIDDEN', 'You can only manage events you organize');
     }
 
@@ -157,7 +170,6 @@ async function updateEventForOrganiser(
       });
     }
 
-    // Notify active hold/confirmed ticket holders if details changed
     const detailsChanged =
       nextName !== current.name ||
       nextLocation !== current.location ||
@@ -180,6 +192,16 @@ async function updateEventForOrganiser(
       );
     }
 
+    if (actor) {
+      await recordAuditLog(client, {
+        actor,
+        action: 'EVENT_UPDATED',
+        targetType: 'event',
+        targetId: eventId,
+        details: { name: nextName, capacity: nextCapacity },
+      });
+    }
+
     const updated = await getEventAvailability(client, eventId, nowTs);
     return {
       ...updated,
@@ -193,12 +215,15 @@ async function updateEventForOrganiser(
 }
 
 /**
- * Deletes an event owned by the organizer only if no reservations exist on it.
+ * Deletes an event only if caller is authorized and no reservations exist on it.
  */
-async function deleteEventForOrganiser(pool, { eventId, organiserId }) {
+async function deleteEventForOrganiser(pool, { eventId, organiserId, actor = null }) {
+  const actorId = actor?.id || organiserId;
+  const actorRole = actor?.role || 'ORGANIZER';
+
   return withTransaction(pool, async (client) => {
     const evRes = await client.query(
-      'SELECT id, organiser_id FROM events WHERE id = $1 FOR UPDATE',
+      'SELECT id, name, organiser_id FROM events WHERE id = $1 FOR UPDATE',
       [eventId]
     );
 
@@ -206,7 +231,7 @@ async function deleteEventForOrganiser(pool, { eventId, organiserId }) {
       throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
     }
 
-    if (evRes.rows[0].organiser_id !== organiserId) {
+    if (!canManageTargetEvent(actorRole, actorId, evRes.rows[0].organiser_id)) {
       throw new AppError(403, 'FORBIDDEN', 'You can only manage events you organize');
     }
 
@@ -223,20 +248,33 @@ async function deleteEventForOrganiser(pool, { eventId, organiserId }) {
       );
     }
 
-    await client.query('DELETE FROM events WHERE id = $1 AND organiser_id = $2', [
-      eventId,
-      organiserId,
-    ]);
+    await client.query('DELETE FROM events WHERE id = $1', [eventId]);
+
+    if (actor) {
+      await recordAuditLog(client, {
+        actor,
+        action: 'EVENT_DELETED',
+        targetType: 'event',
+        targetId: eventId,
+        details: { name: evRes.rows[0].name },
+      });
+    }
 
     return { deleted: true, id: eventId };
   });
 }
 
 /**
- * Lists all events organized by the caller, with live availability,
- * reconciliation check, and per-status reservation counts.
+ * Lists events for SUPER_ADMIN / ADMIN (platform-wide) or ORGANIZER (own events only).
  */
-async function listOrganiserEventsWithStats(pool, organiserId) {
+async function listOrganiserEventsWithStats(pool, actorIdOrUser, actorRoleArg = null) {
+  const actorId = typeof actorIdOrUser === 'object' ? actorIdOrUser.id : actorIdOrUser;
+  const actorRole = typeof actorIdOrUser === 'object' ? actorIdOrUser.role : (actorRoleArg || 'ORGANIZER');
+
+  const isGlobal = isPlatformAdminRole(actorRole);
+  const params = isGlobal ? [] : [actorId];
+  const whereClause = isGlobal ? '' : 'WHERE e.organiser_id = $1';
+
   const result = await pool.query(
     `WITH t AS (
        SELECT clock_timestamp() AS now_ts
@@ -246,6 +284,7 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
        e.name,
        e.capacity,
        e.organiser_id,
+       u.name AS organiser_name,
        e.category,
        e.description,
        e.venue,
@@ -292,11 +331,12 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
        COUNT(r.id)::int AS total_reservations
      FROM events e
      CROSS JOIN t
+     JOIN users u ON u.id = e.organiser_id
      LEFT JOIN reservations r ON r.event_id = e.id
-     WHERE e.organiser_id = $1
-     GROUP BY e.id, t.now_ts
+     ${whereClause}
+     GROUP BY e.id, u.name, t.now_ts
      ORDER BY e.created_at DESC, e.id ASC`,
-    [organiserId]
+    params
   );
 
   const events = result.rows.map((ev) => ({
@@ -333,14 +373,21 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
 }
 
 /**
- * Returns reservations and booking statistics for an event owned by the caller.
+ * Returns reservations for an event. ORGANIZER restricted to own events.
  */
-async function getOrganiserEventReservations(pool, { eventId, organiserId }) {
+async function getOrganiserEventReservations(pool, { eventId, organiserId, actor = null }) {
+  const actorId = actor?.id || organiserId;
+  const actorRole = actor?.role || 'ORGANIZER';
+
   const event = await getEventAvailability(pool, eventId);
   if (!event) {
     throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
   }
-  if (event.organiser_id !== organiserId) {
+  const allowed =
+    isPlatformAdminRole(actorRole) ||
+    actorRole === 'SUPPORT_STAFF' ||
+    (actorRole === 'ORGANIZER' && event.organiser_id === actorId);
+  if (!allowed) {
     throw new AppError(403, 'FORBIDDEN', 'You can only view reservations for events you organize');
   }
 
@@ -400,15 +447,22 @@ async function getOrganiserEventReservations(pool, { eventId, organiserId }) {
 }
 
 /**
- * Organizer dashboard KPIs and recent bookings.
+ * Dashboard KPIs and recent bookings (platform-wide for SUPER_ADMIN/ADMIN, own events for ORGANIZER).
  */
-async function getOrganiserDashboard(pool, organiserId) {
-  const { events, summary } = await listOrganiserEventsWithStats(pool, organiserId);
+async function getOrganiserDashboard(pool, actor) {
+  const actorId = typeof actor === 'object' ? actor.id : actor;
+  const actorRole = typeof actor === 'object' ? actor.role : 'ADMIN';
+
+  const { events, summary } = await listOrganiserEventsWithStats(pool, actorId, actorRole);
   const nowMs = Date.now();
   const upcomingEvents = events.filter(
     (e) => e.event_date && Date.parse(e.event_date) >= nowMs
   ).length;
   const totalBookings = events.reduce((sum, e) => sum + e.confirmed_bookings, 0);
+
+  const isGlobal = isPlatformAdminRole(actorRole);
+  const params = isGlobal ? [] : [actorId];
+  const whereClause = isGlobal ? '' : 'WHERE e.organiser_id = $1';
 
   const recentRes = await pool.query(
     `WITH t AS (SELECT clock_timestamp() AS now_ts)
@@ -441,10 +495,10 @@ async function getOrganiserDashboard(pool, organiserId) {
      CROSS JOIN t
      JOIN events e ON e.id = r.event_id
      JOIN users u ON u.id = r.user_id
-     WHERE e.organiser_id = $1
+     ${whereClause}
      ORDER BY r.created_at DESC
      LIMIT 8`,
-    [organiserId]
+    params
   );
 
   return {
@@ -465,16 +519,25 @@ async function getOrganiserDashboard(pool, organiserId) {
 }
 
 /**
- * Searchable, filterable, paginated bookings for events organized by caller.
+ * Searchable, filterable, paginated bookings.
+ * SUPER_ADMIN / ADMIN / SUPPORT_STAFF see platform bookings; ORGANIZER sees own event bookings only.
  */
 async function listOrganiserBookings(
   pool,
-  organiserId,
+  actor,
   { eventId = null, status = null, q = null, from = null, to = null, page = 1, limit = 20 } = {}
 ) {
-  const params = [organiserId];
-  const conditions = ['e.organiser_id = $1'];
-  let idx = 2;
+  const actorId = typeof actor === 'object' ? actor.id : actor;
+  const actorRole = typeof actor === 'object' ? actor.role : 'ADMIN';
+
+  const params = [];
+  const conditions = [];
+  let idx = 1;
+
+  if (actorRole === 'ORGANIZER') {
+    params.push(actorId);
+    conditions.push(`e.organiser_id = $${idx++}`);
+  }
 
   if (eventId) {
     params.push(eventId);
@@ -504,7 +567,7 @@ async function listOrganiserBookings(
     conditions.push(`r.created_at <= $${idx++}::timestamptz`);
   }
 
-  const whereSql = conditions.join(' AND ');
+  const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const countRes = await pool.query(
     `WITH t AS (SELECT clock_timestamp() AS now_ts)
      SELECT COUNT(*)::int AS total
@@ -512,7 +575,7 @@ async function listOrganiserBookings(
      CROSS JOIN t
      JOIN events e ON e.id = r.event_id
      JOIN users u ON u.id = r.user_id
-     WHERE ${whereSql}`,
+     ${whereSql}`,
     params
   );
 
@@ -557,7 +620,7 @@ async function listOrganiserBookings(
      CROSS JOIN t
      JOIN events e ON e.id = r.event_id
      JOIN users u ON u.id = r.user_id
-     WHERE ${whereSql}
+     ${whereSql}
      ORDER BY r.created_at DESC, r.id ASC
      LIMIT $${idx} OFFSET $${idx + 1}`,
     params
@@ -572,14 +635,14 @@ async function listOrganiserBookings(
 }
 
 /**
- * Distinct customers who have held or booked on the organizer's events.
+ * Distinct customers with reservations (for SUPER_ADMIN, ADMIN, SUPPORT_STAFF).
  */
-async function listOrganiserCustomers(pool, organiserId, { q = null } = {}) {
-  const params = [organiserId];
-  let qCond = '';
+async function listOrganiserCustomers(pool, _actor, { q = null } = {}) {
+  const params = [];
+  let whereSql = '';
   if (q) {
     params.push(`%${q.trim()}%`);
-    qCond = `AND (u.name ILIKE $2 OR u.email ILIKE $2)`;
+    whereSql = `WHERE (u.name ILIKE $1 OR u.email ILIKE $1)`;
   }
 
   const res = await pool.query(
@@ -587,6 +650,8 @@ async function listOrganiserCustomers(pool, organiserId, { q = null } = {}) {
        u.id,
        u.name,
        u.email,
+       u.role,
+       u.is_active,
        COUNT(r.id)::int AS total_reservations,
        COUNT(r.id) FILTER (WHERE r.status = 'confirmed')::int AS confirmed_bookings,
        COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'confirmed'), 0)::int AS seats_booked,
@@ -595,7 +660,7 @@ async function listOrganiserCustomers(pool, organiserId, { q = null } = {}) {
      FROM users u
      JOIN reservations r ON r.user_id = u.id
      JOIN events e ON e.id = r.event_id
-     WHERE e.organiser_id = $1 ${qCond}
+     ${whereSql}
      GROUP BY u.id
      ORDER BY last_activity_at DESC`,
     params
@@ -610,20 +675,36 @@ async function listOrganiserCustomers(pool, organiserId, { q = null } = {}) {
 }
 
 /**
- * Real SQL analytics & financial booking value summaries for organizer events.
+ * Real SQL analytics & financial booking value summaries.
+ * Platform-wide for SUPER_ADMIN / ADMIN; scoped to own events for ORGANIZER.
  */
-async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null } = {}) {
-  const dateFilterParams = [organiserId];
-  let dateCond = '';
-  let idx = 2;
+async function getOrganiserAnalytics(pool, actor, { from = null, to = null } = {}) {
+  const actorId = typeof actor === 'object' ? actor.id : actor;
+  const actorRole = typeof actor === 'object' ? actor.role : 'ADMIN';
+  const isGlobal = isPlatformAdminRole(actorRole);
+
+  const resParams = [];
+  const resConds = [];
+  let idx = 1;
+  if (!isGlobal) {
+    resParams.push(actorId);
+    resConds.push(`e.organiser_id = $${idx++}`);
+  }
   if (from) {
-    dateFilterParams.push(from);
-    dateCond += ` AND r.created_at >= $${idx++}::timestamptz`;
+    resParams.push(from);
+    resConds.push(`r.created_at >= $${idx++}::timestamptz`);
   }
   if (to) {
-    dateFilterParams.push(to);
-    dateCond += ` AND r.created_at <= $${idx++}::timestamptz`;
+    resParams.push(to);
+    resConds.push(`r.created_at <= $${idx++}::timestamptz`);
   }
+  const baseResWhere = resConds.length > 0 ? `WHERE ${resConds.join(' AND ')}` : '';
+  const confirmedWhere = resConds.length > 0
+    ? `WHERE ${resConds.join(' AND ')} AND r.status = 'confirmed' AND r.confirmed_at IS NOT NULL`
+    : `WHERE r.status = 'confirmed' AND r.confirmed_at IS NOT NULL`;
+
+  const evParams = isGlobal ? [] : [actorId];
+  const evWhere = isGlobal ? '' : 'WHERE e.organiser_id = $1';
 
   const [weeklyRes, monthlyRes, statusRes, popularityRes, categoryRes, financialRes] =
     await Promise.all([
@@ -634,13 +715,11 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
            COALESCE(SUM(r.total_amount_cents), 0)::bigint AS booking_value_cents
          FROM reservations r
          JOIN events e ON e.id = r.event_id
-         WHERE e.organiser_id = $1
-           AND r.status = 'confirmed'
-           AND r.confirmed_at IS NOT NULL ${dateCond}
+         ${confirmedWhere}
          GROUP BY 1
          ORDER BY 1 ASC
          LIMIT 12`,
-        dateFilterParams
+        resParams
       ),
       pool.query(
         `SELECT
@@ -649,12 +728,10 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
            COALESCE(SUM(r.total_amount_cents), 0)::bigint AS booking_value_cents
          FROM reservations r
          JOIN events e ON e.id = r.event_id
-         WHERE e.organiser_id = $1
-           AND r.status = 'confirmed'
-           AND r.confirmed_at IS NOT NULL ${dateCond}
+         ${confirmedWhere}
          GROUP BY 1
          ORDER BY 1 ASC`,
-        dateFilterParams
+        resParams
       ),
       pool.query(
         `WITH t AS (SELECT clock_timestamp() AS now_ts)
@@ -667,9 +744,9 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
          FROM reservations r
          CROSS JOIN t
          JOIN events e ON e.id = r.event_id
-         WHERE e.organiser_id = $1 ${dateCond}
+         ${baseResWhere}
          GROUP BY 1`,
-        dateFilterParams
+        resParams
       ),
       pool.query(
         `WITH t AS (SELECT clock_timestamp() AS now_ts)
@@ -684,11 +761,11 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
          FROM events e
          CROSS JOIN t
          LEFT JOIN reservations r ON r.event_id = e.id
-         WHERE e.organiser_id = $1
+         ${evWhere}
          GROUP BY e.id, t.now_ts
          ORDER BY (COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'confirmed'), 0)) DESC, e.capacity DESC
          LIMIT 10`,
-        [organiserId]
+        evParams
       ),
       pool.query(
         `SELECT
@@ -696,10 +773,10 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
            COUNT(DISTINCT e.id)::int AS event_count,
            COALESCE(SUM(e.capacity), 0)::int AS total_capacity
          FROM events e
-         WHERE e.organiser_id = $1
+         ${evWhere}
          GROUP BY e.category
          ORDER BY event_count DESC, e.category ASC`,
-        [organiserId]
+        evParams
       ),
       pool.query(
         `WITH t AS (SELECT clock_timestamp() AS now_ts)
@@ -711,8 +788,8 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
          FROM reservations r
          CROSS JOIN t
          JOIN events e ON e.id = r.event_id
-         WHERE e.organiser_id = $1 ${dateCond}`,
-        dateFilterParams
+         ${baseResWhere}`,
+        resParams
       ),
     ]);
 
@@ -730,7 +807,7 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
       ? Number(((totals.confirmed_bookings / totals.total_reservations) * 100).toFixed(1))
       : null;
 
-  const { summary } = await listOrganiserEventsWithStats(pool, organiserId);
+  const { summary } = await listOrganiserEventsWithStats(pool, actorId, actorRole);
 
   return {
     is_payment_connected: false,
@@ -779,10 +856,14 @@ async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null
 }
 
 /**
- * Allows an ADMIN organizer to cancel an active hold or confirmed booking
- * belonging to an event they organize. Preserves strict lock order.
+ * Cancels an active hold or confirmed booking.
+ * SUPER_ADMIN, ADMIN, SUPPORT_STAFF can cancel any; ORGANIZER only on their own events.
  */
-async function cancelReservationForOrganiser(pool, { reservationId, organiserId }) {
+async function cancelReservationForOrganiser(pool, { reservationId, organiserId, actor = null }) {
+  const actorId = actor?.id || organiserId;
+  const actorRole = actor?.role || 'ORGANIZER';
+  const canGlobalCancel = isPlatformAdminRole(actorRole) || actorRole === 'SUPPORT_STAFF';
+
   const preRes = await pool.query(
     `SELECT r.event_id, e.organiser_id
      FROM reservations r
@@ -794,7 +875,7 @@ async function cancelReservationForOrganiser(pool, { reservationId, organiserId 
   if (preRes.rows.length === 0) {
     throw new AppError(404, 'RESERVATION_NOT_FOUND', 'Reservation not found');
   }
-  if (preRes.rows[0].organiser_id !== organiserId) {
+  if (!canGlobalCancel && preRes.rows[0].organiser_id !== actorId) {
     throw new AppError(403, 'FORBIDDEN', 'You can only manage bookings for events you organize');
   }
 
@@ -808,7 +889,7 @@ async function cancelReservationForOrganiser(pool, { reservationId, organiserId 
     if (eventRes.rows.length === 0) {
       throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
     }
-    if (eventRes.rows[0].organiser_id !== organiserId) {
+    if (!canGlobalCancel && eventRes.rows[0].organiser_id !== actorId) {
       throw new AppError(403, 'FORBIDDEN', 'You can only manage bookings for events you organize');
     }
     const eventName = eventRes.rows[0].name;
@@ -862,8 +943,15 @@ async function cancelReservationForOrganiser(pool, { reservationId, organiserId 
         eventId,
         reservationId,
         type: 'booking_cancelled',
-        title: 'Reservation cancelled by organizer',
-        message: `Your reservation for ${seatIds.join(', ')} on "${eventName}" was cancelled by the event organizer.`,
+        title: `Reservation cancelled (${actorRole.replace('_', ' ')})`,
+        message: `Your reservation for ${seatIds.join(', ')} on "${eventName}" was cancelled.`,
+      });
+      await recordAuditLog(client, {
+        actor: actor || { id: actorId, role: actorRole },
+        action: 'BOOKING_CANCELLED_BY_STAFF',
+        targetType: 'reservation',
+        targetId: reservationId,
+        details: { event_id: eventId, seat_ids: seatIds },
       });
       return { ...updateRes.rows[0], seat_ids: seatIds };
     }
@@ -889,9 +977,15 @@ async function cancelReservationForOrganiser(pool, { reservationId, organiserId 
 }
 
 /**
- * Updates seat categories & prices for an organizer-owned event.
+ * Updates seat categories & prices. SUPER_ADMIN / ADMIN any event; ORGANIZER own event only.
  */
-async function updateSeatCategoriesForOrganiser(pool, { eventId, organiserId, seatTiers }) {
+async function updateSeatCategoriesForOrganiser(
+  pool,
+  { eventId, organiserId, actor = null, seatTiers }
+) {
+  const actorId = actor?.id || organiserId;
+  const actorRole = actor?.role || 'ORGANIZER';
+
   return withTransaction(pool, async (client) => {
     const evRes = await client.query(
       'SELECT id, capacity, organiser_id, base_price_cents FROM events WHERE id = $1 FOR UPDATE',
@@ -900,7 +994,7 @@ async function updateSeatCategoriesForOrganiser(pool, { eventId, organiserId, se
     if (evRes.rows.length === 0) {
       throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
     }
-    if (evRes.rows[0].organiser_id !== organiserId) {
+    if (!canManageTargetEvent(actorRole, actorId, evRes.rows[0].organiser_id)) {
       throw new AppError(403, 'FORBIDDEN', 'You can only manage events you organize');
     }
 
@@ -915,13 +1009,22 @@ async function updateSeatCategoriesForOrganiser(pool, { eventId, organiserId, se
       basePriceCents: basePrice,
     });
 
+    if (actor) {
+      await recordAuditLog(client, {
+        actor,
+        action: 'SEAT_CATEGORIES_UPDATED',
+        targetType: 'event',
+        targetId: eventId,
+        details: { seat_tiers: seatTiers },
+      });
+    }
+
     return getEventAvailability(client, eventId);
   });
 }
 
 /**
- * Lists all platform users (excluding sensitive password hashes) plus aggregate
- * platform-wide statistics for ADMIN oversight.
+ * Lists all platform users (excluding password hashes) plus aggregate platform stats.
  */
 async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) {
   const params = [];
@@ -933,13 +1036,13 @@ async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) 
     conditions.push(`(u.name ILIKE $${idx} OR u.email ILIKE $${idx})`);
     idx++;
   }
-  if (role === 'ADMIN' || role === 'USER') {
+  if (role) {
     params.push(role);
     conditions.push(`u.role = $${idx++}`);
   }
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
-  const [usersRes, userStatsRes, eventStatsRes] = await Promise.all([
+  const [usersRes, userStatsRes, eventStatsRes, capRes] = await Promise.all([
     pool.query(
       `WITH t AS (SELECT clock_timestamp() AS now_ts)
        SELECT
@@ -947,6 +1050,7 @@ async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) 
          u.name,
          u.email,
          u.role,
+         u.is_active,
          u.created_at,
          COUNT(r.id)::int AS total_reservations,
          COUNT(r.id) FILTER (WHERE r.status = 'confirmed')::int AS confirmed_bookings,
@@ -962,7 +1066,10 @@ async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) 
     pool.query(
       `SELECT
          COUNT(*)::int AS total_users,
+         COUNT(*) FILTER (WHERE role = 'SUPER_ADMIN')::int AS super_admin_count,
          COUNT(*) FILTER (WHERE role = 'ADMIN')::int AS admin_count,
+         COUNT(*) FILTER (WHERE role = 'ORGANIZER')::int AS organizer_count,
+         COUNT(*) FILTER (WHERE role = 'SUPPORT_STAFF')::int AS support_staff_count,
          COUNT(*) FILTER (WHERE role = 'USER')::int AS user_count
        FROM users`
     ),
@@ -977,18 +1084,11 @@ async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) 
        CROSS JOIN t
        LEFT JOIN reservations r ON r.event_id = e.id`
     ),
+    pool.query(`SELECT COALESCE(SUM(capacity), 0)::bigint AS total_capacity FROM events`),
   ]);
 
-  const capRes = await pool.query(
-    `SELECT COALESCE(SUM(capacity), 0)::bigint AS total_capacity FROM events`
-  );
-  const uStats = userStatsRes.rows[0] || { total_users: 0, admin_count: 0, user_count: 0 };
-  const eStats = eventStatsRes.rows[0] || {
-    total_events: 0,
-    published_events: 0,
-    total_confirmed_tickets: 0,
-    total_active_holds: 0,
-  };
+  const uStats = userStatsRes.rows[0] || {};
+  const eStats = eventStatsRes.rows[0] || {};
   const totalCapacity = Number(capRes.rows[0]?.total_capacity || 0);
   const availableSeats = Math.max(
     0,
@@ -998,17 +1098,177 @@ async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) 
   return {
     users: usersRes.rows,
     platform_stats: {
-      total_users: uStats.total_users,
-      admin_count: uStats.admin_count,
-      user_count: uStats.user_count,
-      total_events: eStats.total_events,
-      published_events: eStats.published_events,
+      total_users: uStats.total_users || 0,
+      super_admin_count: uStats.super_admin_count || 0,
+      admin_count: uStats.admin_count || 0,
+      organizer_count: uStats.organizer_count || 0,
+      support_staff_count: uStats.support_staff_count || 0,
+      user_count: uStats.user_count || 0,
+      total_events: eStats.total_events || 0,
+      published_events: eStats.published_events || 0,
       total_capacity: totalCapacity,
-      total_confirmed_tickets: eStats.total_confirmed_tickets,
-      total_active_holds: eStats.total_active_holds,
+      total_confirmed_tickets: eStats.total_confirmed_tickets || 0,
+      total_active_holds: eStats.total_active_holds || 0,
       total_available_seats: availableSeats,
     },
   };
+}
+
+/**
+ * SUPER_ADMIN exclusive: create any account role directly.
+ */
+async function createPlatformUser(pool, { actor, email, password, name, role, bcryptRounds }) {
+  if (!actor || actor.role !== 'SUPER_ADMIN') {
+    throw new AppError(403, 'FORBIDDEN', 'Only SUPER_ADMIN can create privileged or managed accounts');
+  }
+
+  const passwordHash = await bcrypt.hash(password, bcryptRounds);
+  try {
+    const res = await pool.query(
+      `INSERT INTO users (email, password_hash, name, role, is_active)
+       VALUES ($1, $2, $3, $4, TRUE)
+       RETURNING id, email, name, role, is_active, created_at`,
+      [email, passwordHash, name, role]
+    );
+    const created = res.rows[0];
+    await recordAuditLog(pool, {
+      actor,
+      action: 'USER_CREATED',
+      targetType: 'user',
+      targetId: created.id,
+      details: { email: created.email, role: created.role },
+    });
+    return created;
+  } catch (err) {
+    if (err && err.code === '23505') {
+      throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists');
+    }
+    throw err;
+  }
+}
+
+/**
+ * Updates user name, active flag, or role.
+ * - SUPER_ADMIN: can update name, is_active, or assign/revoke roles (cannot deactivate self).
+ * - ADMIN: can ONLY update customer (role='USER') name/is_active; NEVER SUPER_ADMIN/ADMIN/role changes.
+ */
+async function updatePlatformUser(pool, { actor, targetUserId, name, role, is_active }) {
+  const existingRes = await pool.query(
+    'SELECT id, email, name, role, is_active, created_at FROM users WHERE id = $1',
+    [targetUserId]
+  );
+  if (existingRes.rows.length === 0) {
+    throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
+  }
+  const target = existingRes.rows[0];
+
+  if (actor.role !== 'SUPER_ADMIN') {
+    if (actor.role !== 'ADMIN') {
+      throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions to modify accounts');
+    }
+    if (role !== undefined) {
+      throw new AppError(403, 'FORBIDDEN', 'Only SUPER_ADMIN can assign or revoke roles');
+    }
+    if (target.role !== 'USER') {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'ADMIN cannot modify SUPER_ADMIN, ADMIN, or staff accounts'
+      );
+    }
+  }
+
+  if (target.id === actor.id && is_active === false) {
+    throw new AppError(400, 'INVALID_OPERATION', 'You cannot deactivate your own account');
+  }
+  if (target.id === actor.id && role !== undefined && role !== 'SUPER_ADMIN') {
+    throw new AppError(400, 'INVALID_OPERATION', 'You cannot demote your own SUPER_ADMIN account');
+  }
+
+  const nextName = name !== undefined ? name : target.name;
+  const nextRole = role !== undefined ? role : target.role;
+  const nextActive = is_active !== undefined ? is_active : target.is_active;
+
+  const updated = await pool.query(
+    `UPDATE users
+     SET name = $1, role = $2, is_active = $3, updated_at = clock_timestamp()
+     WHERE id = $4
+     RETURNING id, email, name, role, is_active, created_at, updated_at`,
+    [nextName, nextRole, nextActive, targetUserId]
+  );
+
+  const action =
+    nextRole !== target.role
+      ? 'ROLE_CHANGED'
+      : nextActive !== target.is_active
+        ? 'USER_STATUS_CHANGED'
+        : 'USER_UPDATED';
+
+  await recordAuditLog(pool, {
+    actor,
+    action,
+    targetType: 'user',
+    targetId: targetUserId,
+    details: {
+      previous_role: target.role,
+      next_role: nextRole,
+      previous_active: target.is_active,
+      next_active: nextActive,
+    },
+  });
+
+  return updated.rows[0];
+}
+
+async function getPlatformSettings(pool) {
+  const res = await pool.query(
+    `SELECT key, site_name, support_email, maintenance_mode,
+            default_hold_ttl_seconds, default_max_per_hold, updated_by, updated_at
+     FROM platform_settings
+     WHERE key = 'global'`
+  );
+  return res.rows[0];
+}
+
+async function updatePlatformSettings(
+  pool,
+  { actor, site_name, support_email, maintenance_mode, default_hold_ttl_seconds, default_max_per_hold }
+) {
+  const current = await getPlatformSettings(pool);
+  const nextSite = site_name !== undefined ? site_name : current.site_name;
+  const nextEmail = support_email !== undefined ? support_email : current.support_email;
+  const nextMaint = maintenance_mode !== undefined ? maintenance_mode : current.maintenance_mode;
+  const nextTtl =
+    default_hold_ttl_seconds !== undefined
+      ? default_hold_ttl_seconds
+      : current.default_hold_ttl_seconds;
+  const nextMax =
+    default_max_per_hold !== undefined ? default_max_per_hold : current.default_max_per_hold;
+
+  const updated = await pool.query(
+    `UPDATE platform_settings
+     SET site_name = $1,
+         support_email = $2,
+         maintenance_mode = $3,
+         default_hold_ttl_seconds = $4,
+         default_max_per_hold = $5,
+         updated_by = $6,
+         updated_at = clock_timestamp()
+     WHERE key = 'global'
+     RETURNING key, site_name, support_email, maintenance_mode,
+               default_hold_ttl_seconds, default_max_per_hold, updated_by, updated_at`,
+    [nextSite, nextEmail, nextMaint, nextTtl, nextMax, actor.id]
+  );
+
+  await recordAuditLog(pool, {
+    actor,
+    action: 'SETTINGS_UPDATED',
+    targetType: 'platform_settings',
+    targetId: 'global',
+    details: { site_name: nextSite, maintenance_mode: nextMaint },
+  });
+
+  return updated.rows[0];
 }
 
 module.exports = {
@@ -1023,4 +1283,8 @@ module.exports = {
   cancelReservationForOrganiser,
   updateSeatCategoriesForOrganiser,
   listPlatformUsersWithStats,
+  createPlatformUser,
+  updatePlatformUser,
+  getPlatformSettings,
+  updatePlatformSettings,
 };

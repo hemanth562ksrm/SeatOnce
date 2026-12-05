@@ -22,7 +22,18 @@ function createTestPool(max = 30) {
 
 async function resetDb(pool) {
   await pool.query(
-    'TRUNCATE TABLE notifications, reservation_seats, seats, seat_categories, idempotency_keys, reservations, events, users CASCADE'
+    'TRUNCATE TABLE support_tickets, audit_logs, notifications, reservation_seats, seats, seat_categories, idempotency_keys, reservations, events, users CASCADE'
+  );
+  await pool.query(
+    `INSERT INTO platform_settings (key, site_name, support_email, maintenance_mode, default_hold_ttl_seconds, default_max_per_hold, updated_by)
+     VALUES ('global', 'SeatOnce', 'support@seatonce.demo', FALSE, 120, 10, NULL)
+     ON CONFLICT (key) DO UPDATE
+       SET site_name = 'SeatOnce',
+           support_email = 'support@seatonce.demo',
+           maintenance_mode = FALSE,
+           default_hold_ttl_seconds = 120,
+           default_max_per_hold = 10,
+           updated_by = NULL`
   );
 }
 
@@ -45,25 +56,29 @@ async function signupUser(app, idx, prefix = 'user') {
   return res.body;
 }
 
-async function signupAdmin(app, pool, idx = 1, prefix = 'admin') {
+async function signupWithRole(app, pool, role = 'ADMIN', idx = 1, prefix = 'role') {
   const email = `${prefix}${idx}@example.com`;
   const password = 'Password123';
   const signup = await request(app).post('/auth/signup').send({
     email,
     password,
-    name: `Admin ${idx}`,
+    name: `${role} ${idx}`,
   });
   if (signup.status !== 201) {
-    throw new Error(`Admin signup failed: ${signup.status} ${JSON.stringify(signup.body)}`);
+    throw new Error(`Role signup failed: ${signup.status} ${JSON.stringify(signup.body)}`);
   }
 
-  await pool.query("UPDATE users SET role = 'ADMIN' WHERE id = $1", [signup.body.user.id]);
+  await pool.query('UPDATE users SET role = $2 WHERE id = $1', [signup.body.user.id, role]);
 
   const login = await request(app).post('/auth/login').send({ email, password });
   if (login.status !== 200) {
-    throw new Error(`Admin login failed: ${login.status} ${JSON.stringify(login.body)}`);
+    throw new Error(`Role login failed: ${login.status} ${JSON.stringify(login.body)}`);
   }
   return login.body;
+}
+
+async function signupAdmin(app, pool, idx = 1, prefix = 'admin') {
+  return signupWithRole(app, pool, 'ADMIN', idx, prefix);
 }
 
 async function createEvent(app, token, name = 'Concert', capacity = 10) {
@@ -84,5 +99,6 @@ module.exports = {
   buildTestApp,
   signupUser,
   signupAdmin,
+  signupWithRole,
   createEvent,
 };
