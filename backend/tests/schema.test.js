@@ -27,6 +27,7 @@ describe('Schema and migrations', () => {
         '002_add_user_roles.sql',
         '003_add_event_metadata.sql',
         '004_add_theatre_seats.sql',
+        '005_platform_upgrade.sql',
       ])
     );
   });
@@ -39,7 +40,17 @@ describe('Schema and migrations', () => {
     `);
     const names = tables.rows.map((r) => r.tablename);
     expect(names).toEqual(
-      expect.arrayContaining(['users', 'events', 'reservations', 'idempotency_keys', 'schema_migrations'])
+      expect.arrayContaining([
+        'users',
+        'events',
+        'seat_categories',
+        'seats',
+        'reservations',
+        'reservation_seats',
+        'idempotency_keys',
+        'notifications',
+        'schema_migrations',
+      ])
     );
 
     const indexes = await pool.query(`

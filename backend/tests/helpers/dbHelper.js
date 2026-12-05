@@ -22,7 +22,7 @@ function createTestPool(max = 30) {
 
 async function resetDb(pool) {
   await pool.query(
-    'TRUNCATE TABLE reservation_seats, seats, idempotency_keys, reservations, events, users CASCADE'
+    'TRUNCATE TABLE notifications, reservation_seats, seats, seat_categories, idempotency_keys, reservations, events, users CASCADE'
   );
 }
 
