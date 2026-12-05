@@ -9,11 +9,25 @@ function securityHeaders() {
   };
 }
 
-function createCorsMiddleware(corsOrigin = '') {
-  const allowed = String(corsOrigin || '')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
+function normalizeOrigin(value) {
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return '';
+  if (trimmed === '*') return '*';
+  try {
+    return new URL(trimmed).origin;
+  } catch {
+    return trimmed.replace(/\/$/, '');
+  }
+}
+
+function createCorsMiddleware(corsOrigin = '', extraOrigins = []) {
+  const allowed = Array.from(
+    new Set(
+      [...String(corsOrigin || '').split(','), ...extraOrigins]
+        .map(normalizeOrigin)
+        .filter(Boolean)
+    )
+  );
 
   return (req, res, next) => {
     const origin = req.headers.origin;

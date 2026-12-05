@@ -36,8 +36,16 @@ function createApp({ pool, config, emailService = null }) {
   const app = express();
   const frontendDir = path.join(__dirname, '..', '..', 'frontend');
 
+  // Trust Render / reverse-proxy headers (X-Forwarded-For, X-Forwarded-Proto)
+  app.set('trust proxy', 1);
+
   app.use(securityHeaders());
-  app.use(createCorsMiddleware(config.corsOrigin));
+  app.use(
+    createCorsMiddleware(
+      config.corsOrigin,
+      config.frontendUrl ? [config.frontendUrl] : []
+    )
+  );
   const defaultJson = express.json({ limit: '100kb' });
   app.use((req, res, next) => {
     if (req.path === '/events/upload-image' || req.path === '/api/events/upload-image') {

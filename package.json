@@ -2,13 +2,18 @@
   "name": "seatonce-monorepo",
   "version": "1.0.0",
   "private": true,
-  "description": "SeatOnce root scripts delegating to backend/",
+  "description": "SeatOnce - Concurrency-safe event booking platform",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
+    "build": "npm --prefix backend ci --omit=dev",
     "start": "npm --prefix backend start",
     "migrate": "npm --prefix backend run migrate",
     "test": "npm --prefix backend test",
     "verify": "npm --prefix backend run verify",
     "seed": "npm --prefix backend run seed",
+    "create-admin": "npm --prefix backend run create-admin",
     "loadtest": "npm --prefix backend run loadtest"
   }
 }

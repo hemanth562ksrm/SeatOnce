@@ -1,5 +1,6 @@
 databases:
   - name: seatonce-db
+    region: singapore
     plan: free
     databaseName: seatonce
     user: seatonce
@@ -7,11 +8,12 @@ databases:
 services:
   - type: web
     name: seatonce
+    region: singapore
     runtime: node
     plan: free
-    buildCommand: cd backend && npm ci
+    buildCommand: cd backend && npm ci --omit=dev
     startCommand: cd backend && npm start
-    healthCheckPath: /health
+    healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
@@ -27,7 +29,23 @@ services:
         value: "10"
       - key: BCRYPT_ROUNDS
         value: "10"
+      - key: RESET_TOKEN_TTL_MINUTES
+        value: "15"
       - key: PG_POOL_MAX
         value: "25"
       - key: SWEEPER_INTERVAL_MS
         value: "12000"
+      - key: FRONTEND_URL
+        value: https://seatonce.onrender.com
+      - key: CORS_ORIGIN
+        value: https://seatonce.onrender.com
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: SMTP_FROM
+        sync: false

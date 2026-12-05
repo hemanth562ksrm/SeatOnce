@@ -15,6 +15,15 @@ function shouldUseSsl(connectionString) {
   }
 }
 
+function describeConnectionTarget(connectionString) {
+  try {
+    const u = new URL(connectionString);
+    return `${u.hostname}${u.port ? `:${u.port}` : ''}${u.pathname || ''}`;
+  } catch {
+    return 'PostgreSQL';
+  }
+}
+
 function createPool(connectionString = process.env.DATABASE_URL, max = Number(process.env.PG_POOL_MAX) || 25) {
   if (!connectionString) {
     throw new Error('DATABASE_URL is required to create Postgres pool');
@@ -22,13 +31,34 @@ function createPool(connectionString = process.env.DATABASE_URL, max = Number(pr
 
   const ssl = shouldUseSsl(connectionString) ? { rejectUnauthorized: false } : false;
 
-  return new Pool({
+  const pool = new Pool({
     connectionString,
     max,
     idleTimeoutMillis: 30000,
     connectionTimeoutMillis: 10000,
     ssl,
   });
+
+  // Prevent unhandled idle client errors (common during managed cloud Postgres restarts) from crashing Node
+  pool.on('error', (err) => {
+    console.error('[DB] Unexpected PostgreSQL pool error:', err && err.message ? err.message : err);
+  });
+
+  return pool;
+}
+
+async function verifyDatabaseConnection(pool, connectionString = process.env.DATABASE_URL) {
+  const target = describeConnectionTarget(connectionString);
+  try {
+    await pool.query('SELECT 1');
+    console.log(`[DB] Connected to PostgreSQL (${target})`);
+  } catch (err) {
+    console.error(
+      `[DB] Failed to connect to PostgreSQL (${target}):`,
+      err && err.code ? `${err.code} - ${err.message}` : err && err.message ? err.message : err
+    );
+    throw err;
+  }
 }
 
 /**
@@ -54,4 +84,4 @@ async function withTransaction(pool, fn) {
   }
 }
 
-module.exports = { createPool, withTransaction };
+module.exports = { createPool, withTransaction, shouldUseSsl, verifyDatabaseConnection };

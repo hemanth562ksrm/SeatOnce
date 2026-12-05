@@ -1,5 +1,13 @@
 const request = require('supertest');
-const { createTestPool, resetDb, buildTestApp, signupUser, signupAdmin, signupWithRole } = require('./helpers/dbHelper');
+const {
+  createTestPool,
+  resetDb,
+  buildTestApp,
+  signupUser,
+  signupAdmin,
+  signupWithRole,
+} = require('./helpers/dbHelper');
+const { shouldUseSsl, verifyDatabaseConnection } = require('../src/db');
 
 describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar & Analytics', () => {
   let pool;
@@ -225,5 +233,52 @@ describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar
       .set('Authorization', `Bearer ${admin1.token}`)
       .send({ dataUrl: 'data:image/png;base64,aGVsbG8=' });
     expect(badUpload.status).toBe(400);
+  });
+
+  test('Production deployment readiness: trust proxy, CORS FRONTEND_URL, SSL detection, and DB verification', async () => {
+    const { app: prodApp } = buildTestApp(pool, {
+      FRONTEND_URL: 'https://seatonce.onrender.com',
+      CORS_ORIGIN: 'https://custom.seatonce.example',
+    });
+
+    expect(prodApp.get('trust proxy')).toBe(1);
+
+    // Allowed FRONTEND_URL origin receives CORS headers
+    const allowedRes = await request(prodApp)
+      .get('/api/health')
+      .set('Origin', 'https://seatonce.onrender.com');
+    expect(allowedRes.status).toBe(200);
+    expect(allowedRes.headers['access-control-allow-origin']).toBe('https://seatonce.onrender.com');
+
+    // Allowed explicit CORS_ORIGIN receives CORS headers
+    const corsRes = await request(prodApp)
+      .options('/api/events')
+      .set('Origin', 'https://custom.seatonce.example');
+    expect(corsRes.status).toBe(204);
+    expect(corsRes.headers['access-control-allow-origin']).toBe('https://custom.seatonce.example');
+
+    // Disallowed third-party origin does not receive Access-Control-Allow-Origin
+    const blockedCors = await request(prodApp)
+      .get('/api/health')
+      .set('Origin', 'https://evil.example.com');
+    expect(blockedCors.status).toBe(200);
+    expect(blockedCors.headers['access-control-allow-origin']).toBeUndefined();
+
+    // verifyDatabaseConnection succeeds on active Postgres pool
+    await expect(verifyDatabaseConnection(pool, process.env.TEST_DATABASE_URL)).resolves.toBeUndefined();
+
+    // shouldUseSsl handles production Render DB URLs vs localhost
+    const prevEnv = process.env.NODE_ENV;
+    const prevSsl = process.env.PG_SSL;
+    try {
+      delete process.env.PG_SSL;
+      process.env.NODE_ENV = 'production';
+      expect(shouldUseSsl('postgres://seatonce:pass@dpg-abc-a/seatonce')).toBe(true);
+      expect(shouldUseSsl('postgres://seatonce:pass@dpg-abc-a.singapore-postgres.render.com/seatonce')).toBe(true);
+      expect(shouldUseSsl('postgres://postgres:password@localhost:5432/seatonce')).toBe(false);
+    } finally {
+      process.env.NODE_ENV = prevEnv;
+      if (prevSsl !== undefined) process.env.PG_SSL = prevSsl;
+    }
   });
 });
