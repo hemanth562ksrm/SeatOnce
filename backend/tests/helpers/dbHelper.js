@@ -37,9 +37,9 @@ async function resetDb(pool) {
   );
 }
 
-function buildTestApp(pool, configOverrides = {}) {
+function buildTestApp(pool, configOverrides = {}, emailService = null) {
   const config = getTestConfig(configOverrides);
-  const app = createApp({ pool, config });
+  const app = createApp({ pool, config, emailService });
   return { app, config };
 }
 

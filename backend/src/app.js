@@ -32,7 +32,7 @@ function isApiPath(reqPath) {
   );
 }
 
-function createApp({ pool, config }) {
+function createApp({ pool, config, emailService = null }) {
   const app = express();
   const frontendDir = path.join(__dirname, '..', '..', 'frontend');
 
@@ -47,7 +47,7 @@ function createApp({ pool, config }) {
   });
 
   const healthRouter = createHealthRouter(pool);
-  const authRouter = createAuthRouter(pool, config);
+  const authRouter = createAuthRouter(pool, config, emailService);
 
   // Unauthenticated API routes on both / and /api
   app.use(healthRouter);

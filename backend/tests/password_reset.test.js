@@ -1,0 +1,325 @@
+const request = require('supertest');
+const {
+  createTestPool,
+  resetDb,
+  buildTestApp,
+  signupUser,
+  signupAdmin,
+} = require('./helpers/dbHelper');
+const { hashResetToken } = require('../src/routes/auth');
+const { createEmailService } = require('../src/services/emailService');
+
+describe('Forgot Password and Reset Password Flow', () => {
+  let pool;
+
+  beforeAll(() => {
+    pool = createTestPool(10);
+  });
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  beforeEach(async () => {
+    await resetDb(pool);
+  });
+
+  async function loginUser(app, email, password) {
+    const res = await request(app).post('/api/auth/login').send({ email, password });
+    if (res.status !== 200) {
+      throw new Error(`Login failed: ${res.status} ${JSON.stringify(res.body)}`);
+    }
+    return res.body;
+  }
+
+  function makeSpyEmailService() {
+    const sent = [];
+    return {
+      sent,
+      async sendPasswordResetEmail(payload) {
+        sent.push(payload);
+        return { delivered: true };
+      },
+    };
+  }
+
+  function extractTokenFromResetUrl(resetUrl) {
+    const parsed = new URL(resetUrl);
+    return parsed.searchParams.get('token');
+  }
+
+  test('valid USER reset stores hashed token only, sends email link, resets password, invalidates old JWT, preserves USER role', async () => {
+    const emailSpy = makeSpyEmailService();
+    const { app } = buildTestApp(pool, {}, emailSpy);
+
+    const signup = await signupUser(app, 1, 'resetuser');
+    const oldToken = signup.token;
+    const email = signup.user.email;
+
+    // Confirm old session works before reset
+    const beforeMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${oldToken}`);
+    expect(beforeMe.status).toBe(200);
+    expect(beforeMe.body.user.role).toBe('USER');
+
+    // Request password reset
+    const forgotRes = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email });
+    expect(forgotRes.status).toBe(200);
+    expect(forgotRes.body.message).toMatch(/If an account matches/i);
+
+    expect(emailSpy.sent).toHaveLength(1);
+    expect(emailSpy.sent[0].to).toBe(email);
+    const rawToken = extractTokenFromResetUrl(emailSpy.sent[0].resetUrl);
+    expect(rawToken).toBeTruthy();
+    expect(rawToken.length).toBeGreaterThanOrEqual(64);
+
+    // PostgreSQL stores ONLY hash, never raw token
+    const dbRowRes = await pool.query(
+      'SELECT password_reset_token_hash, password_reset_expires_at, token_version FROM users WHERE id = $1',
+      [signup.user.id]
+    );
+    expect(dbRowRes.rows[0].password_reset_token_hash).toBe(hashResetToken(rawToken));
+    expect(dbRowRes.rows[0].password_reset_token_hash).not.toBe(rawToken);
+    expect(new Date(dbRowRes.rows[0].password_reset_expires_at).getTime()).toBeGreaterThan(Date.now());
+    expect(dbRowRes.rows[0].token_version).toBe(1);
+
+    // Validate endpoint confirms token is valid
+    const validateRes = await request(app)
+      .get('/api/auth/reset-password/validate')
+      .query({ token: rawToken });
+    expect(validateRes.status).toBe(200);
+    expect(validateRes.body.valid).toBe(true);
+
+    // Mismatched confirmPassword is rejected
+    const mismatchRes = await request(app)
+      .post('/api/auth/reset-password')
+      .send({
+        token: rawToken,
+        password: 'NewStrongPassword123',
+        confirmPassword: 'DifferentPassword123',
+      });
+    expect(mismatchRes.status).toBe(400);
+
+    // Perform reset
+    const resetRes = await request(app)
+      .post('/api/auth/reset-password')
+      .send({
+        token: rawToken,
+        password: 'NewStrongPassword123',
+        confirmPassword: 'NewStrongPassword123',
+      });
+    expect(resetRes.status).toBe(200);
+
+    // Token cleared & token_version incremented
+    const afterDbRes = await pool.query(
+      'SELECT password_reset_token_hash, password_reset_expires_at, password_changed_at, token_version, role FROM users WHERE id = $1',
+      [signup.user.id]
+    );
+    expect(afterDbRes.rows[0].password_reset_token_hash).toBeNull();
+    expect(afterDbRes.rows[0].password_reset_expires_at).toBeNull();
+    expect(afterDbRes.rows[0].password_changed_at).not.toBeNull();
+    expect(afterDbRes.rows[0].token_version).toBe(2);
+    expect(afterDbRes.rows[0].role).toBe('USER');
+
+    // Old JWT is immediately invalidated
+    const afterMeOldToken = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${oldToken}`);
+    expect(afterMeOldToken.status).toBe(401);
+    expect(afterMeOldToken.body.code).toBe('SESSION_INVALIDATED');
+
+    // Old password no longer works
+    const oldLogin = await request(app)
+      .post('/api/auth/login')
+      .send({ email, password: 'Password123' });
+    expect(oldLogin.status).toBe(401);
+
+    // New password works and issues a fresh valid session
+    const newLogin = await loginUser(app, email, 'NewStrongPassword123');
+    expect(newLogin.user.role).toBe('USER');
+    const newMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${newLogin.token}`);
+    expect(newMe.status).toBe(200);
+  });
+
+  test('valid ADMIN password reset preserves ADMIN role and invalidates prior admin session', async () => {
+    const emailSpy = makeSpyEmailService();
+    const { app } = buildTestApp(pool, {}, emailSpy);
+
+    const admin = await signupAdmin(app, pool, 1);
+
+    const forgotRes = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: admin.user.email });
+    expect(forgotRes.status).toBe(200);
+    expect(emailSpy.sent).toHaveLength(1);
+
+    const rawToken = extractTokenFromResetUrl(emailSpy.sent[0].resetUrl);
+    const resetRes = await request(app)
+      .post('/api/auth/reset-password')
+      .send({
+        token: rawToken,
+        password: 'AdminNewPassword123',
+        confirmPassword: 'AdminNewPassword123',
+      });
+    expect(resetRes.status).toBe(200);
+
+    // Pre-reset admin JWT rejected
+    const oldAdminMe = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${admin.token}`);
+    expect(oldAdminMe.status).toBe(401);
+
+    // New password logs in as ADMIN
+    const newAdminLogin = await loginUser(app, admin.user.email, 'AdminNewPassword123');
+    expect(newAdminLogin.user.role).toBe('ADMIN');
+  });
+
+  test('reused token is rejected after successful reset', async () => {
+    const emailSpy = makeSpyEmailService();
+    const { app } = buildTestApp(pool, {}, emailSpy);
+    const signup = await signupUser(app, 2, 'reusetest');
+
+    await request(app).post('/api/auth/forgot-password').send({ email: signup.user.email });
+    const rawToken = extractTokenFromResetUrl(emailSpy.sent[0].resetUrl);
+
+    const firstReset = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: rawToken, password: 'FirstNewPassword1', confirmPassword: 'FirstNewPassword1' });
+    expect(firstReset.status).toBe(200);
+
+    // Validate with reused token -> 400
+    const reuseValidate = await request(app)
+      .get('/api/auth/reset-password/validate')
+      .query({ token: rawToken });
+    expect(reuseValidate.status).toBe(400);
+
+    // Reset again with reused token -> 400
+    const reuseReset = await request(app)
+      .post('/api/auth/reset-password')
+      .send({ token: rawToken, password: 'SecondPassword12', confirmPassword: 'SecondPassword12' });
+    expect(reuseReset.status).toBe(400);
+    expect(reuseReset.body.code).toBe('INVALID_OR_EXPIRED_RESET_TOKEN');
+  });
+
+  test('invalid token returns 400 on validation and reset', async () => {
+    const { app } = buildTestApp(pool);
+    const bogusToken = 'a'.repeat(64);
+
+    const validateRes = await request(app)
+      .get('/api/auth/reset-password/validate')
+      .query({ token: bogusToken });
+    expect(validateRes.status).toBe(400);
+
+    const resetRes = await request(app)
+      .post('/api/auth/reset-password')
+      .send({
+        token: bogusToken,
+        password: 'AnotherPassword123',
+        confirmPassword: 'AnotherPassword123',
+      });
+    expect(resetRes.status).toBe(400);
+  });
+
+  test('expired token is rejected and leaves password unchanged', async () => {
+    const emailSpy = makeSpyEmailService();
+    const { app } = buildTestApp(pool, {}, emailSpy);
+    const signup = await signupUser(app, 3, 'expired');
+
+    await request(app).post('/api/auth/forgot-password').send({ email: signup.user.email });
+    const rawToken = extractTokenFromResetUrl(emailSpy.sent[0].resetUrl);
+
+    // Backdate token expiry in PostgreSQL
+    await pool.query(
+      "UPDATE users SET password_reset_expires_at = NOW() - INTERVAL '2 minutes' WHERE id = $1",
+      [signup.user.id]
+    );
+
+    const validateRes = await request(app)
+      .get('/api/auth/reset-password/validate')
+      .query({ token: rawToken });
+    expect(validateRes.status).toBe(400);
+
+    const resetRes = await request(app)
+      .post('/api/auth/reset-password')
+      .send({
+        token: rawToken,
+        password: 'ExpiredAttempt123',
+        confirmPassword: 'ExpiredAttempt123',
+      });
+    expect(resetRes.status).toBe(400);
+
+    // Original password still works
+    const loginRes = await loginUser(app, signup.user.email, 'Password123');
+    expect(loginRes.user.id).toBe(signup.user.id);
+  });
+
+  test('unknown email returns identical generic 200 response and sends no email', async () => {
+    const emailSpy = makeSpyEmailService();
+    const { app } = buildTestApp(pool, {}, emailSpy);
+    const signup = await signupUser(app, 4, 'known');
+
+    const knownRes = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: signup.user.email });
+    const unknownRes = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: 'does-not-exist@example.com' });
+
+    expect(knownRes.status).toBe(200);
+    expect(unknownRes.status).toBe(200);
+    expect(unknownRes.body.message).toBe(knownRes.body.message);
+    expect(emailSpy.sent).toHaveLength(1);
+    expect(emailSpy.sent[0].to).toBe(signup.user.email);
+  });
+
+  test('password reset requests are rate limited', async () => {
+    const emailSpy = makeSpyEmailService();
+    const { app } = buildTestApp(pool, {}, emailSpy);
+
+    const responses = [];
+    for (let i = 0; i < 6; i++) {
+      // eslint-disable-next-line no-await-in-loop
+      const res = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: 'ratelimit-target@example.com' });
+      responses.push(res.status);
+    }
+
+    expect(responses.slice(0, 5)).toEqual([200, 200, 200, 200, 200]);
+    expect(responses[5]).toBe(429);
+  });
+
+  test('emailService sends reset link cleanly without any password in content', async () => {
+    const captured = [];
+    const customTransport = {
+      async sendMail(mailOptions) {
+        captured.push(mailOptions);
+        return { messageId: 'mock-msg-1' };
+      },
+    };
+    const svc = createEmailService(
+      { smtpFrom: 'SeatOnce <no-reply@seatonce.test>' },
+      customTransport
+    );
+
+    const result = await svc.sendPasswordResetEmail({
+      to: 'alice@example.com',
+      name: 'Alice <Test>',
+      resetUrl: 'http://localhost:3000/reset-password.html?token=abc123',
+      ttlMinutes: 15,
+    });
+
+    expect(result.sent).toBe(true);
+    expect(result.configured).toBe(true);
+    expect(captured).toHaveLength(1);
+    expect(captured[0].to).toBe('alice@example.com');
+    expect(captured[0].html).toContain('Alice &lt;Test&gt;');
+    expect(captured[0].html).toContain('http://localhost:3000/reset-password.html?token=abc123');
+    expect(captured[0].text).toContain('15 minutes');
+  });
+});

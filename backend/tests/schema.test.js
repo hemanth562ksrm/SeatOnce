@@ -29,6 +29,7 @@ describe('Schema and migrations', () => {
         '004_add_theatre_seats.sql',
         '005_platform_upgrade.sql',
         '006_five_role_rbac.sql',
+        '007_password_reset.sql',
       ])
     );
   });

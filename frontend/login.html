@@ -38,25 +38,11 @@
             <input id="login-remember" type="checkbox" />
             <span>Remember me (7 days)</span>
           </label>
-          <button id="forgot-toggle" type="button" class="btn btn-ghost btn-sm" style="padding: 4px 8px;">
-            Forgot password?
-          </button>
+          <a href="/forgot-password.html" class="small" style="font-weight: 500;">Forgot Password?</a>
         </div>
 
         <button id="login-submit" type="submit" class="btn btn-primary">Log in</button>
       </form>
-
-      <div id="forgot-panel" class="form-info-box stack-sm hidden" style="margin-top: 18px;">
-        <strong>Password recovery</strong>
-        <p class="small" style="margin: 0;">
-          Enter your account email to check recovery availability in this SeatOnce environment.
-        </p>
-        <div style="display: flex; gap: 8px; margin-top: 8px;">
-          <input id="forgot-email" class="input" type="email" placeholder="you@example.com" />
-          <button id="forgot-submit" type="button" class="btn btn-secondary btn-sm">Check</button>
-        </div>
-        <div id="forgot-result" class="small"></div>
-      </div>
 
       <p class="small muted" style="margin-top: 18px;">
         Need an account? <a href="/signup.html">Sign up</a>

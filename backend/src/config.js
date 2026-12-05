@@ -12,6 +12,14 @@ const configSchema = z.object({
   ADMIN_INVITE_CODE: z.string().trim().optional(),
   CORS_ORIGIN: z.string().trim().optional(),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(10).default(500),
+  RESET_TOKEN_TTL_MINUTES: z.coerce.number().positive().default(15),
+  APP_BASE_URL: z.string().trim().optional(),
+  SMTP_HOST: z.string().trim().optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_SECURE: z.string().trim().optional(),
+  SMTP_USER: z.string().trim().optional(),
+  SMTP_PASS: z.string().optional(),
+  SMTP_FROM: z.string().trim().default('SeatOnce <no-reply@seatonce.local>'),
 });
 
 function loadConfig(env = process.env) {
@@ -27,6 +35,14 @@ function loadConfig(env = process.env) {
     ADMIN_INVITE_CODE: env.ADMIN_INVITE_CODE || undefined,
     CORS_ORIGIN: env.CORS_ORIGIN || undefined,
     AUTH_RATE_LIMIT_MAX: env.AUTH_RATE_LIMIT_MAX || undefined,
+    RESET_TOKEN_TTL_MINUTES: env.RESET_TOKEN_TTL_MINUTES || undefined,
+    APP_BASE_URL: env.APP_BASE_URL || undefined,
+    SMTP_HOST: env.SMTP_HOST || undefined,
+    SMTP_PORT: env.SMTP_PORT || undefined,
+    SMTP_SECURE: env.SMTP_SECURE || undefined,
+    SMTP_USER: env.SMTP_USER || undefined,
+    SMTP_PASS: env.SMTP_PASS || undefined,
+    SMTP_FROM: env.SMTP_FROM || undefined,
   });
 
   if (!parsed.success) {
@@ -48,6 +64,16 @@ function loadConfig(env = process.env) {
     adminInviteCode: parsed.data.ADMIN_INVITE_CODE || '',
     corsOrigin: parsed.data.CORS_ORIGIN || '',
     authRateLimitMax: parsed.data.AUTH_RATE_LIMIT_MAX,
+    resetTokenTtlMinutes: parsed.data.RESET_TOKEN_TTL_MINUTES,
+    appBaseUrl: parsed.data.APP_BASE_URL || '',
+    smtp: {
+      host: parsed.data.SMTP_HOST || '',
+      port: parsed.data.SMTP_PORT,
+      secure: String(parsed.data.SMTP_SECURE || '').toLowerCase() === 'true',
+      user: parsed.data.SMTP_USER || '',
+      pass: parsed.data.SMTP_PASS || '',
+      from: parsed.data.SMTP_FROM,
+    },
   };
 }
 

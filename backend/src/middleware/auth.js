@@ -45,7 +45,7 @@ function requireAuth(jwtSecret, pool = null) {
     if (pool) {
       try {
         const userRes = await pool.query(
-          'SELECT id, email, name, role, is_active FROM users WHERE id = $1',
+          'SELECT id, email, name, role, is_active, token_version FROM users WHERE id = $1',
           [payload.sub]
         );
         if (userRes.rows.length === 0) {
@@ -59,12 +59,19 @@ function requireAuth(jwtSecret, pool = null) {
             new AppError(403, 'ACCOUNT_DEACTIVATED', 'Your account has been deactivated by an administrator')
           );
         }
+        const tokenVersion = Number.isInteger(payload.tv) ? payload.tv : 1;
+        if (tokenVersion !== (row.token_version || 1)) {
+          return next(
+            new AppError(401, 'SESSION_INVALIDATED', 'Session invalidated after password reset — please log in again')
+          );
+        }
         req.user = {
           id: row.id,
           email: row.email,
           name: row.name,
           role: row.role,
           is_active: row.is_active,
+          token_version: row.token_version || 1,
         };
         return next();
       } catch (err) {

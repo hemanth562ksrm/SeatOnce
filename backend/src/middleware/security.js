@@ -43,6 +43,8 @@ function createAuthRateLimiter({
   windowMs = 15 * 60 * 1000,
   maxPerIp = 500,
   maxLoginPerEmail = 25,
+  maxResetPerIp = 20,
+  maxResetPerEmail = 5,
 } = {}) {
   const buckets = new Map();
 
@@ -61,7 +63,6 @@ function createAuthRateLimiter({
     return { blocked: false };
   }
 
-  // Opportunistic sweep when map grows
   function pruneExpired() {
     if (buckets.size < 2000) return;
     const now = Date.now();
@@ -93,6 +94,35 @@ function createAuthRateLimiter({
             'Too many login attempts for this account, please wait before retrying'
           )
         );
+      }
+    }
+
+    if (req.path.endsWith('/forgot-password') || req.path.endsWith('/reset-password')) {
+      const resetIpCheck = consume(`reset-ip:${ip}`, maxResetPerIp);
+      if (resetIpCheck.blocked) {
+        res.setHeader('Retry-After', String(resetIpCheck.retryAfterSec));
+        return next(
+          new AppError(
+            429,
+            'RATE_LIMITED',
+            'Too many password reset requests, please try again later'
+          )
+        );
+      }
+
+      if (req.body && typeof req.body.email === 'string') {
+        const resetEmailKey = `reset-email:${ip}:${req.body.email.trim().toLowerCase()}`;
+        const resetEmailCheck = consume(resetEmailKey, maxResetPerEmail);
+        if (resetEmailCheck.blocked) {
+          res.setHeader('Retry-After', String(resetEmailCheck.retryAfterSec));
+          return next(
+            new AppError(
+              429,
+              'RATE_LIMITED',
+              'Too many password reset requests for this email, please try again later'
+            )
+          );
+        }
       }
     }
 

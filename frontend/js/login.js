@@ -16,11 +16,6 @@ const submitBtn = document.getElementById('login-submit');
 const alertBox = document.getElementById('login-alert');
 const emailError = document.getElementById('login-email-error');
 const passwordError = document.getElementById('login-password-error');
-const forgotToggle = document.getElementById('forgot-toggle');
-const forgotPanel = document.getElementById('forgot-panel');
-const forgotEmail = document.getElementById('forgot-email');
-const forgotSubmit = document.getElementById('forgot-submit');
-const forgotResult = document.getElementById('forgot-result');
 
 function setFieldError(input, errEl, msg) {
   if (!msg) {
@@ -51,34 +46,6 @@ function setFormAlert(msg) {
   alertBox.appendChild(document.createTextNode(msg));
   alertBox.classList.remove('hidden');
 }
-
-forgotToggle?.addEventListener('click', () => {
-  forgotPanel.classList.toggle('hidden');
-  if (!forgotPanel.classList.contains('hidden')) {
-    forgotEmail.value = emailInput.value.trim();
-    forgotEmail.focus();
-  }
-});
-
-forgotSubmit?.addEventListener('click', async () => {
-  const email = forgotEmail.value.trim();
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    forgotResult.textContent = 'Enter a valid email address first.';
-    return;
-  }
-  setButtonLoading(forgotSubmit, true, 'Checking...');
-  try {
-    const res = await apiRequest('/api/auth/forgot-password', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    });
-    forgotResult.textContent = res.message;
-  } catch (err) {
-    forgotResult.textContent = err.message;
-  } finally {
-    setButtonLoading(forgotSubmit, false);
-  }
-});
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();

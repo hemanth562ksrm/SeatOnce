@@ -32,7 +32,7 @@ describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar
       .post('/api/auth/forgot-password')
       .send({ email: user.user.email });
     expect(forgotRes.status).toBe(200);
-    expect(forgotRes.body.email_configured).toBe(false);
+    expect(forgotRes.body.message).toMatch(/If an account matches/i);
 
     const patchRes = await request(app)
       .patch('/api/my/profile')
