@@ -4,6 +4,8 @@ const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
 const { z } = require('zod');
 const { AppError } = require('../middleware/errorHandler');
+const { requireAuth } = require('../middleware/auth');
+const { createAuthRateLimiter } = require('../middleware/security');
 
 const signupSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
@@ -18,9 +20,14 @@ const adminSignupSchema = signupSchema.extend({
 const loginSchema = z.object({
   email: z.string().trim().toLowerCase().email().max(254),
   password: z.string().min(1, 'Password is required').max(128),
+  rememberMe: z.boolean().optional(),
 });
 
-function signToken(user, jwtSecret) {
+const forgotPasswordSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+});
+
+function signToken(user, jwtSecret, expiresIn = '24h') {
   return jwt.sign(
     {
       sub: user.id,
@@ -29,7 +36,7 @@ function signToken(user, jwtSecret) {
       role: user.role,
     },
     jwtSecret,
-    { expiresIn: '24h' }
+    { expiresIn }
   );
 }
 
@@ -42,9 +49,12 @@ function timingSafeMatch(a, b) {
 
 function createAuthRouter(pool, config) {
   const router = express.Router();
+  const rateLimiter = createAuthRateLimiter({
+    maxPerIp: config.authRateLimitMax || 500,
+  });
 
   // Public signup ALWAYS assigns role='USER', never trusting any role field in req.body
-  router.post('/auth/signup', async (req, res, next) => {
+  router.post('/auth/signup', rateLimiter, async (req, res, next) => {
     try {
       const { email, password, name } = signupSchema.parse(req.body);
       const passwordHash = await bcrypt.hash(password, config.bcryptRounds);
@@ -54,7 +64,7 @@ function createAuthRouter(pool, config) {
         result = await pool.query(
           `INSERT INTO users (email, password_hash, name, role)
            VALUES ($1, $2, $3, 'USER')
-           RETURNING id, email, name, role, created_at`,
+           RETURNING id, email, name, role, avatar_url, created_at`,
           [email, passwordHash, name]
         );
       } catch (err) {
@@ -73,7 +83,7 @@ function createAuthRouter(pool, config) {
   });
 
   // Admin signup is gated by server-side ADMIN_INVITE_CODE env var (disabled if unset)
-  router.post('/auth/admin/signup', async (req, res, next) => {
+  router.post('/auth/admin/signup', rateLimiter, async (req, res, next) => {
     try {
       if (!config.adminInviteCode) {
         throw new AppError(403, 'FORBIDDEN', 'Admin registration is disabled');
@@ -90,7 +100,7 @@ function createAuthRouter(pool, config) {
         result = await pool.query(
           `INSERT INTO users (email, password_hash, name, role)
            VALUES ($1, $2, $3, 'ADMIN')
-           RETURNING id, email, name, role, created_at`,
+           RETURNING id, email, name, role, avatar_url, created_at`,
           [email, passwordHash, name]
         );
       } catch (err) {
@@ -108,12 +118,12 @@ function createAuthRouter(pool, config) {
     }
   });
 
-  router.post('/auth/login', async (req, res, next) => {
+  router.post('/auth/login', rateLimiter, async (req, res, next) => {
     try {
-      const { email, password } = loginSchema.parse(req.body);
+      const { email, password, rememberMe } = loginSchema.parse(req.body);
 
       const result = await pool.query(
-        `SELECT id, email, name, role, password_hash, created_at
+        `SELECT id, email, name, role, avatar_url, password_hash, created_at
          FROM users
          WHERE email = $1`,
         [email]
@@ -134,10 +144,41 @@ function createAuthRouter(pool, config) {
         email: row.email,
         name: row.name,
         role: row.role,
+        avatar_url: row.avatar_url || null,
         created_at: row.created_at,
       };
-      const token = signToken(user, config.jwtSecret);
+      const token = signToken(user, config.jwtSecret, rememberMe ? '7d' : '24h');
       return res.status(200).json({ token, user });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.post('/auth/forgot-password', rateLimiter, async (req, res, next) => {
+    try {
+      const { email } = forgotPasswordSchema.parse(req.body);
+      return res.status(200).json({
+        accepted: false,
+        email_configured: false,
+        message: `Email delivery is not configured in this environment. No reset email was sent to ${email}; contact your SeatOnce administrator for password assistance.`,
+      });
+    } catch (err) {
+      return next(err);
+    }
+  });
+
+  router.get('/auth/me', requireAuth(config.jwtSecret), async (req, res, next) => {
+    try {
+      const result = await pool.query(
+        `SELECT id, email, name, role, avatar_url, created_at
+         FROM users
+         WHERE id = $1`,
+        [req.user.id]
+      );
+      if (result.rows.length === 0) {
+        throw new AppError(401, 'UNAUTHORIZED', 'User account no longer exists');
+      }
+      return res.status(200).json({ user: result.rows[0] });
     } catch (err) {
       return next(err);
     }

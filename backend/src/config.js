@@ -10,6 +10,8 @@ const configSchema = z.object({
   SWEEPER_INTERVAL_MS: z.coerce.number().int().min(1000).default(12000),
   PG_POOL_MAX: z.coerce.number().int().min(1).default(25),
   ADMIN_INVITE_CODE: z.string().trim().optional(),
+  CORS_ORIGIN: z.string().trim().optional(),
+  AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(10).default(500),
 });
 
 function loadConfig(env = process.env) {
@@ -23,6 +25,8 @@ function loadConfig(env = process.env) {
     SWEEPER_INTERVAL_MS: env.SWEEPER_INTERVAL_MS || undefined,
     PG_POOL_MAX: env.PG_POOL_MAX || undefined,
     ADMIN_INVITE_CODE: env.ADMIN_INVITE_CODE || undefined,
+    CORS_ORIGIN: env.CORS_ORIGIN || undefined,
+    AUTH_RATE_LIMIT_MAX: env.AUTH_RATE_LIMIT_MAX || undefined,
   });
 
   if (!parsed.success) {
@@ -42,6 +46,8 @@ function loadConfig(env = process.env) {
     sweeperIntervalMs: parsed.data.SWEEPER_INTERVAL_MS,
     pgPoolMax: parsed.data.PG_POOL_MAX,
     adminInviteCode: parsed.data.ADMIN_INVITE_CODE || '',
+    corsOrigin: parsed.data.CORS_ORIGIN || '',
+    authRateLimitMax: parsed.data.AUTH_RATE_LIMIT_MAX,
   };
 }
 

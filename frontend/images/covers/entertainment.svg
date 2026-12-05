@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Comedy and Entertainment">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="60%" stop-color="#31102f"/>
+      <stop offset="100%" stop-color="#7c2d12"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="50%" cy="38%" r="48%">
+      <stop offset="0%" stop-color="#F47B35" stop-opacity="0.5"/>
+      <stop offset="100%" stop-color="#F47B35" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#bg)"/>
+  <rect width="800" height="450" fill="url(#glow)"/>
+  <path d="M0,0 Q70,225 0,450 L0,0 Z" fill="#0f172a" opacity="0.45"/>
+  <path d="M800,0 Q730,225 800,450 L800,0 Z" fill="#0f172a" opacity="0.45"/>
+  <rect x="372" y="110" width="56" height="96" rx="28" fill="#F47B35"/>
+  <path d="M350,185 A50,50 0 0 0 450,185" fill="none" stroke="#fde68a" stroke-width="8" stroke-linecap="round"/>
+  <line x1="400" y1="235" x2="400" y2="335" stroke="#fde68a" stroke-width="8" stroke-linecap="round"/>
+  <ellipse cx="400" cy="340" rx="64" ry="12" fill="#f59e0b" opacity="0.9"/>
+  <circle cx="240" cy="140" r="8" fill="#fb923c" opacity="0.6"/>
+  <circle cx="560" cy="155" r="10" fill="#fde68a" opacity="0.55"/>
+  <circle cx="295" cy="285" r="6" fill="#fbbf24" opacity="0.5"/>
+</svg>

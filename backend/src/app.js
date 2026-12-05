@@ -5,10 +5,14 @@ const { createAuthRouter } = require('./routes/auth');
 const { createEventsRouter } = require('./routes/events');
 const { createAdminRouter } = require('./routes/admin');
 const { createReservationsRouter } = require('./routes/reservations');
+const { createNotificationsRouter } = require('./routes/notifications');
+const { createCalendarRouter } = require('./routes/calendar');
 const { requireAuth } = require('./middleware/auth');
 const { errorHandler } = require('./middleware/errorHandler');
+const { securityHeaders, createCorsMiddleware } = require('./middleware/security');
 
 const API_PREFIXES = [
+  '/api',
   '/health',
   '/auth',
   '/admin/events',
@@ -16,6 +20,9 @@ const API_PREFIXES = [
   '/holds',
   '/reservations',
   '/me',
+  '/my',
+  '/notifications',
+  '/calendar',
 ];
 
 function isApiPath(reqPath) {
@@ -28,22 +35,49 @@ function createApp({ pool, config }) {
   const app = express();
   const frontendDir = path.join(__dirname, '..', '..', 'frontend');
 
-  app.use(express.json({ limit: '100kb' }));
+  app.use(securityHeaders());
+  app.use(createCorsMiddleware(config.corsOrigin));
+  const defaultJson = express.json({ limit: '100kb' });
+  app.use((req, res, next) => {
+    if (req.path === '/events/upload-image' || req.path === '/api/events/upload-image') {
+      return next();
+    }
+    return defaultJson(req, res, next);
+  });
 
-  // Unauthenticated API routes: health, signup, login (API takes precedence)
-  app.use(createHealthRouter(pool));
-  app.use(createAuthRouter(pool, config));
+  const healthRouter = createHealthRouter(pool);
+  const authRouter = createAuthRouter(pool, config);
 
-  // Protected API routes (events, holds, reservations, me)
-  const protectedApi = express.Router();
-  protectedApi.use((req, res, next) => {
-    if (!isApiPath(req.path)) {
+  // Unauthenticated API routes on both / and /api
+  app.use(healthRouter);
+  app.use('/api', healthRouter);
+  app.use(authRouter);
+  app.use('/api', authRouter);
+
+  // Protected API routes mounted on both / and /api
+  const buildProtectedSubRouter = () => {
+    const r = express.Router();
+    r.use(requireAuth(config.jwtSecret));
+    r.use(createAdminRouter(pool));
+    r.use(createEventsRouter(pool, config));
+    r.use(createReservationsRouter(pool));
+    r.use(createNotificationsRouter(pool));
+    r.use(createCalendarRouter(pool));
+    return r;
+  };
+
+  // All /api/* endpoints strictly require auth (except /api/health & /api/auth/* handled above)
+  app.use('/api', buildProtectedSubRouter());
+
+  // Legacy root API paths, preserving browser HTML fallback for GET /events & GET /calendar
+  const rootProtectedApi = express.Router();
+  rootProtectedApi.use((req, res, next) => {
+    if (!isApiPath(req.path) || req.path === '/api' || req.path.startsWith('/api/')) {
       return next('router');
     }
-    // Allow direct browser navigation to /events to fall through to frontend/events.html
     if (
       req.method === 'GET' &&
-      req.path === '/events' &&
+      (req.path === '/events' || req.path === '/calendar') &&
       !req.headers.authorization &&
       (req.get('accept') || '').includes('text/html')
     ) {
@@ -51,11 +85,8 @@ function createApp({ pool, config }) {
     }
     return next();
   });
-  protectedApi.use(requireAuth(config.jwtSecret));
-  protectedApi.use(createAdminRouter(pool));
-  protectedApi.use(createEventsRouter(pool, config));
-  protectedApi.use(createReservationsRouter(pool));
-  app.use(protectedApi);
+  rootProtectedApi.use(buildProtectedSubRouter());
+  app.use(rootProtectedApi);
 
   // Serve multi-page frontend assets from ../frontend with .html extension resolution
   app.use(express.static(frontendDir, { extensions: ['html'] }));

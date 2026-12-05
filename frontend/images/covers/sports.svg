@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Sports Stadium">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0b152c"/>
+      <stop offset="65%" stop-color="#132a4a"/>
+      <stop offset="100%" stop-color="#065f46"/>
+    </linearGradient>
+    <radialGradient id="pitch" cx="50%" cy="78%" r="55%">
+      <stop offset="0%" stop-color="#22c55e" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#064e3b" stop-opacity="0.95"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#sky)"/>
+  <path d="M90,260 Q400,150 710,260 L760,330 Q400,230 40,330 Z" fill="#1e293b" opacity="0.78"/>
+  <ellipse cx="400" cy="355" rx="340" ry="95" fill="url(#pitch)" stroke="#86efac" stroke-width="3"/>
+  <ellipse cx="400" cy="355" rx="180" ry="48" fill="none" stroke="#ffffff" stroke-opacity="0.45" stroke-width="2.5"/>
+  <line x1="400" y1="260" x2="400" y2="450" stroke="#ffffff" stroke-opacity="0.35" stroke-width="2"/>
+  <g fill="#F47B35">
+    <rect x="135" y="75" width="76" height="44" rx="8" fill="#1e293b" stroke="#F47B35" stroke-width="3"/>
+    <circle cx="155" cy="90" r="4" fill="#fde68a"/><circle cx="173" cy="90" r="4" fill="#fde68a"/><circle cx="191" cy="90" r="4" fill="#fde68a"/>
+    <circle cx="155" cy="105" r="4" fill="#fde68a"/><circle cx="173" cy="105" r="4" fill="#fde68a"/><circle cx="191" cy="105" r="4" fill="#fde68a"/>
+    <rect x="589" y="75" width="76" height="44" rx="8" fill="#1e293b" stroke="#F47B35" stroke-width="3"/>
+    <circle cx="609" cy="90" r="4" fill="#fde68a"/><circle cx="627" cy="90" r="4" fill="#fde68a"/><circle cx="645" cy="90" r="4" fill="#fde68a"/>
+    <circle cx="609" cy="105" r="4" fill="#fde68a"/><circle cx="627" cy="105" r="4" fill="#fde68a"/><circle cx="645" cy="105" r="4" fill="#fde68a"/>
+  </g>
+  <polygon points="173,120 80,350 280,350" fill="#fde68a" fill-opacity="0.08"/>
+  <polygon points="627,120 520,350 720,350" fill="#fde68a" fill-opacity="0.08"/>
+</svg>

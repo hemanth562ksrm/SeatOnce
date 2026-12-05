@@ -1,16 +1,42 @@
 const { withTransaction } = require('../db');
 const { AppError } = require('../middleware/errorHandler');
 const { getEventAvailability } = require('./eventQueries');
-const { expireStaleHoldsForEvent, generateSeatsForEvent } = require('./seatService');
+const {
+  expireStaleHoldsForEvent,
+  generateSeatsForEvent,
+  syncEventSeatCategories,
+} = require('./seatService');
 
 /**
- * Updates an event's name and/or capacity for its organizer.
+ * Updates an event's metadata, capacity, and optional pricing tiers for its organizer.
  * Locks the event row FOR UPDATE and prevents reducing capacity below active seats in use.
  */
-async function updateEventForOrganiser(pool, { eventId, organiserId, name, capacity, image_url, event_date, location }) {
+async function updateEventForOrganiser(
+  pool,
+  {
+    eventId,
+    organiserId,
+    name,
+    capacity,
+    category,
+    description,
+    venue,
+    image_url,
+    event_date,
+    end_date,
+    location,
+    is_published,
+    base_price_cents,
+    seat_tiers,
+  }
+) {
   return withTransaction(pool, async (client) => {
     const evRes = await client.query(
-      'SELECT id, name, capacity, organiser_id, image_url, event_date, location, created_at FROM events WHERE id = $1 FOR UPDATE',
+      `SELECT id, name, capacity, organiser_id, category, description, venue,
+              image_url, event_date, end_date, location, is_published, base_price_cents, created_at
+       FROM events
+       WHERE id = $1
+       FOR UPDATE`,
       [eventId]
     );
 
@@ -38,7 +64,6 @@ async function updateEventForOrganiser(pool, { eventId, organiserId, name, capac
       }
 
       if (capacity < current.capacity) {
-        // Ensure no active hold or booking sits on a seat beyond the new capacity
         const activeTailRes = await client.query(
           `SELECT s.seat_code
            FROM seats s
@@ -60,18 +85,51 @@ async function updateEventForOrganiser(pool, { eventId, organiserId, name, capac
 
     const nextName = name !== undefined ? name : current.name;
     const nextCapacity = capacity !== undefined ? capacity : current.capacity;
+    const nextCategory = category !== undefined ? category : current.category;
+    const nextDescription = description !== undefined ? description : current.description;
+    const nextVenue = venue !== undefined ? venue : current.venue;
     const nextImageUrl = image_url !== undefined ? image_url : current.image_url;
     const nextEventDate = event_date !== undefined ? event_date : current.event_date;
+    const nextEndDate = end_date !== undefined ? end_date : current.end_date;
     const nextLocation = location !== undefined ? location : current.location;
+    const nextPublished = is_published !== undefined ? is_published : current.is_published;
+    const nextBasePrice = base_price_cents !== undefined ? base_price_cents : current.base_price_cents;
 
     await client.query(
-      'UPDATE events SET name = $1, capacity = $2, image_url = $3, event_date = $4, location = $5 WHERE id = $6',
-      [nextName, nextCapacity, nextImageUrl, nextEventDate, nextLocation, eventId]
+      `UPDATE events
+       SET name = $1,
+           capacity = $2,
+           category = $3,
+           description = $4,
+           venue = $5,
+           image_url = $6,
+           event_date = $7,
+           end_date = $8,
+           location = $9,
+           is_published = $10,
+           base_price_cents = $11
+       WHERE id = $12`,
+      [
+        nextName,
+        nextCapacity,
+        nextCategory,
+        nextDescription,
+        nextVenue,
+        nextImageUrl,
+        nextEventDate,
+        nextEndDate,
+        nextLocation,
+        nextPublished,
+        nextBasePrice,
+        eventId,
+      ]
     );
 
     if (nextCapacity > current.capacity) {
       await generateSeatsForEvent(client, eventId, nextCapacity, {
         startIndex: current.capacity + 1,
+        seatTiers,
+        basePriceCents: nextBasePrice,
       });
     } else if (nextCapacity < current.capacity) {
       await client.query(
@@ -84,6 +142,40 @@ async function updateEventForOrganiser(pool, { eventId, organiserId, name, capac
       await client.query(
         'DELETE FROM seats WHERE event_id = $1 AND seat_index > $2',
         [eventId, nextCapacity]
+      );
+      if (seat_tiers !== undefined || base_price_cents !== undefined) {
+        await syncEventSeatCategories(client, eventId, nextCapacity, {
+          seatTiers,
+          basePriceCents: nextBasePrice,
+        });
+      }
+    } else if (seat_tiers !== undefined || base_price_cents !== undefined) {
+      await syncEventSeatCategories(client, eventId, nextCapacity, {
+        seatTiers,
+        basePriceCents: nextBasePrice,
+      });
+    }
+
+    // Notify active hold/confirmed ticket holders if details changed
+    const detailsChanged =
+      nextName !== current.name ||
+      nextLocation !== current.location ||
+      nextVenue !== current.venue ||
+      String(nextEventDate || '') !== String(current.event_date || '');
+
+    if (detailsChanged) {
+      await client.query(
+        `INSERT INTO notifications (user_id, event_id, type, title, message)
+         SELECT DISTINCT
+           r.user_id,
+           $1::uuid,
+           'event_updated',
+           'Event updated',
+           'Details for "' || $2::text || '" have been updated by the organizer.'
+         FROM reservations r
+         WHERE r.event_id = $1::uuid
+           AND (r.status = 'confirmed' OR (r.status = 'held' AND r.expires_at > $3::timestamptz))`,
+        [eventId, nextName, nowTs]
       );
     }
 
@@ -153,9 +245,21 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
        e.name,
        e.capacity,
        e.organiser_id,
+       e.category,
+       e.description,
+       e.venue,
        e.image_url,
        e.event_date,
+       e.end_date,
        e.location,
+       e.is_demo,
+       e.is_published,
+       e.base_price_cents,
+       COALESCE(
+         (SELECT MIN(sc.price_cents) FROM seat_categories sc WHERE sc.event_id = e.id),
+         e.base_price_cents,
+         0
+       )::int AS starting_price_cents,
        e.created_at,
        t.now_ts AS server_time,
        COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'held' AND r.expires_at > t.now_ts), 0)::int AS active_holds,
@@ -176,6 +280,7 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
            0
          )
        )::int AS available,
+       COALESCE(SUM(r.total_amount_cents) FILTER (WHERE r.status = 'confirmed'), 0)::bigint AS confirmed_booking_value_cents,
        COUNT(r.id) FILTER (WHERE r.status = 'confirmed')::int AS confirmed_bookings,
        COUNT(r.id) FILTER (WHERE r.status = 'held' AND r.expires_at > t.now_ts)::int AS active_hold_count,
        COUNT(r.id) FILTER (WHERE r.status = 'cancelled')::int AS cancelled_count,
@@ -195,6 +300,7 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
 
   const events = result.rows.map((ev) => ({
     ...ev,
+    confirmed_booking_value_cents: Number(ev.confirmed_booking_value_cents || 0),
     balanced:
       ev.available === ev.capacity - ev.active_holds - ev.confirmed &&
       ev.available >= 0 &&
@@ -209,6 +315,7 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
       acc.total_confirmed += ev.confirmed;
       acc.total_active_holds += ev.active_holds;
       acc.total_available += ev.available;
+      acc.total_confirmed_value_cents += ev.confirmed_booking_value_cents;
       return acc;
     },
     {
@@ -217,6 +324,7 @@ async function listOrganiserEventsWithStats(pool, organiserId) {
       total_confirmed: 0,
       total_active_holds: 0,
       total_available: 0,
+      total_confirmed_value_cents: 0,
     }
   );
 
@@ -239,11 +347,13 @@ async function getOrganiserEventReservations(pool, { eventId, organiserId }) {
     `WITH t AS (SELECT clock_timestamp() AS now_ts)
      SELECT
        r.id,
+       COALESCE(r.booking_code, 'SO-' || upper(substr(replace(r.id::text, '-', ''), 1, 8))) AS booking_code,
        r.event_id,
        r.user_id,
        u.name AS user_name,
        u.email AS user_email,
        r.seats,
+       COALESCE(r.total_amount_cents, 0)::int AS total_amount_cents,
        COALESCE(
          ARRAY(
            SELECT s.seat_code
@@ -288,9 +398,392 @@ async function getOrganiserEventReservations(pool, { eventId, organiserId }) {
   };
 }
 
+/**
+ * Organizer dashboard KPIs and recent bookings.
+ */
+async function getOrganiserDashboard(pool, organiserId) {
+  const { events, summary } = await listOrganiserEventsWithStats(pool, organiserId);
+  const nowMs = Date.now();
+  const upcomingEvents = events.filter(
+    (e) => e.event_date && Date.parse(e.event_date) >= nowMs
+  ).length;
+  const totalBookings = events.reduce((sum, e) => sum + e.confirmed_bookings, 0);
+
+  const recentRes = await pool.query(
+    `WITH t AS (SELECT clock_timestamp() AS now_ts)
+     SELECT
+       r.id,
+       COALESCE(r.booking_code, 'SO-' || upper(substr(replace(r.id::text, '-', ''), 1, 8))) AS booking_code,
+       r.event_id,
+       e.name AS event_name,
+       u.name AS customer_name,
+       u.email AS customer_email,
+       r.seats,
+       COALESCE(r.total_amount_cents, 0)::int AS total_amount_cents,
+       COALESCE(
+         ARRAY(
+           SELECT s.seat_code
+           FROM reservation_seats rs
+           JOIN seats s ON s.id = rs.seat_id
+           WHERE rs.reservation_id = r.id
+           ORDER BY s.seat_index ASC
+         ),
+         '{}'
+       ) AS seat_ids,
+       CASE
+         WHEN r.status = 'held' AND r.expires_at <= t.now_ts THEN 'expired'
+         ELSE r.status
+       END AS status,
+       r.created_at,
+       r.confirmed_at
+     FROM reservations r
+     CROSS JOIN t
+     JOIN events e ON e.id = r.event_id
+     JOIN users u ON u.id = r.user_id
+     WHERE e.organiser_id = $1
+     ORDER BY r.created_at DESC
+     LIMIT 8`,
+    [organiserId]
+  );
+
+  return {
+    kpis: {
+      total_events: summary.total_events,
+      upcoming_events: upcomingEvents,
+      total_bookings: totalBookings,
+      tickets_sold: summary.total_confirmed,
+      active_holds: summary.total_active_holds,
+      available_seats: summary.total_available,
+      total_capacity: summary.total_capacity,
+      confirmed_booking_value_cents: summary.total_confirmed_value_cents,
+      is_payment_connected: false,
+      value_label: 'Confirmed Booking Value (online payment gateway not connected)',
+    },
+    recent_bookings: recentRes.rows,
+  };
+}
+
+/**
+ * Searchable, filterable, paginated bookings for events organized by caller.
+ */
+async function listOrganiserBookings(
+  pool,
+  organiserId,
+  { eventId = null, status = null, q = null, from = null, to = null, page = 1, limit = 20 } = {}
+) {
+  const params = [organiserId];
+  const conditions = ['e.organiser_id = $1'];
+  let idx = 2;
+
+  if (eventId) {
+    params.push(eventId);
+    conditions.push(`r.event_id = $${idx++}`);
+  }
+  if (q) {
+    params.push(`%${q.trim()}%`);
+    conditions.push(
+      `(u.name ILIKE $${idx} OR u.email ILIKE $${idx} OR e.name ILIKE $${idx} OR COALESCE(r.booking_code, '') ILIKE $${idx} OR r.id::text ILIKE $${idx})`
+    );
+    idx++;
+  }
+  if (status === 'held') {
+    conditions.push(`r.status = 'held' AND r.expires_at > t.now_ts`);
+  } else if (status === 'expired') {
+    conditions.push(`(r.status = 'expired' OR (r.status = 'held' AND r.expires_at <= t.now_ts))`);
+  } else if (status === 'confirmed' || status === 'cancelled') {
+    params.push(status);
+    conditions.push(`r.status = $${idx++}`);
+  }
+  if (from) {
+    params.push(from);
+    conditions.push(`r.created_at >= $${idx++}::timestamptz`);
+  }
+  if (to) {
+    params.push(to);
+    conditions.push(`r.created_at <= $${idx++}::timestamptz`);
+  }
+
+  const whereSql = conditions.join(' AND ');
+  const countRes = await pool.query(
+    `WITH t AS (SELECT clock_timestamp() AS now_ts)
+     SELECT COUNT(*)::int AS total
+     FROM reservations r
+     CROSS JOIN t
+     JOIN events e ON e.id = r.event_id
+     JOIN users u ON u.id = r.user_id
+     WHERE ${whereSql}`,
+    params
+  );
+
+  const safeLimit = Math.min(100, Math.max(1, limit));
+  const safePage = Math.max(1, page);
+  const offset = (safePage - 1) * safeLimit;
+  params.push(safeLimit, offset);
+
+  const rowsRes = await pool.query(
+    `WITH t AS (SELECT clock_timestamp() AS now_ts)
+     SELECT
+       r.id,
+       COALESCE(r.booking_code, 'SO-' || upper(substr(replace(r.id::text, '-', ''), 1, 8))) AS booking_code,
+       r.event_id,
+       e.name AS event_name,
+       e.category AS event_category,
+       e.event_date,
+       r.user_id,
+       u.name AS customer_name,
+       u.email AS customer_email,
+       r.seats,
+       COALESCE(r.total_amount_cents, 0)::int AS total_amount_cents,
+       COALESCE(
+         ARRAY(
+           SELECT s.seat_code
+           FROM reservation_seats rs
+           JOIN seats s ON s.id = rs.seat_id
+           WHERE rs.reservation_id = r.id
+           ORDER BY s.seat_index ASC
+         ),
+         '{}'
+       ) AS seat_ids,
+       CASE
+         WHEN r.status = 'held' AND r.expires_at <= t.now_ts THEN 'expired'
+         ELSE r.status
+       END AS status,
+       r.expires_at,
+       r.created_at,
+       r.confirmed_at,
+       r.cancelled_at
+     FROM reservations r
+     CROSS JOIN t
+     JOIN events e ON e.id = r.event_id
+     JOIN users u ON u.id = r.user_id
+     WHERE ${whereSql}
+     ORDER BY r.created_at DESC, r.id ASC
+     LIMIT $${idx} OFFSET $${idx + 1}`,
+    params
+  );
+
+  return {
+    bookings: rowsRes.rows,
+    total: countRes.rows[0]?.total || 0,
+    page: safePage,
+    limit: safeLimit,
+  };
+}
+
+/**
+ * Distinct customers who have held or booked on the organizer's events.
+ */
+async function listOrganiserCustomers(pool, organiserId, { q = null } = {}) {
+  const params = [organiserId];
+  let qCond = '';
+  if (q) {
+    params.push(`%${q.trim()}%`);
+    qCond = `AND (u.name ILIKE $2 OR u.email ILIKE $2)`;
+  }
+
+  const res = await pool.query(
+    `SELECT
+       u.id,
+       u.name,
+       u.email,
+       COUNT(r.id)::int AS total_reservations,
+       COUNT(r.id) FILTER (WHERE r.status = 'confirmed')::int AS confirmed_bookings,
+       COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'confirmed'), 0)::int AS seats_booked,
+       COALESCE(SUM(r.total_amount_cents) FILTER (WHERE r.status = 'confirmed'), 0)::bigint AS booking_value_cents,
+       MAX(r.created_at) AS last_activity_at
+     FROM users u
+     JOIN reservations r ON r.user_id = u.id
+     JOIN events e ON e.id = r.event_id
+     WHERE e.organiser_id = $1 ${qCond}
+     GROUP BY u.id
+     ORDER BY last_activity_at DESC`,
+    params
+  );
+
+  return {
+    customers: res.rows.map((c) => ({
+      ...c,
+      booking_value_cents: Number(c.booking_value_cents || 0),
+    })),
+  };
+}
+
+/**
+ * Real SQL analytics & financial booking value summaries for organizer events.
+ */
+async function getOrganiserAnalytics(pool, organiserId, { from = null, to = null } = {}) {
+  const dateFilterParams = [organiserId];
+  let dateCond = '';
+  let idx = 2;
+  if (from) {
+    dateFilterParams.push(from);
+    dateCond += ` AND r.created_at >= $${idx++}::timestamptz`;
+  }
+  if (to) {
+    dateFilterParams.push(to);
+    dateCond += ` AND r.created_at <= $${idx++}::timestamptz`;
+  }
+
+  const [weeklyRes, monthlyRes, statusRes, popularityRes, categoryRes, financialRes] =
+    await Promise.all([
+      pool.query(
+        `SELECT
+           to_char(date_trunc('week', r.confirmed_at), 'YYYY-MM-DD') AS label,
+           COALESCE(SUM(r.seats), 0)::int AS tickets_sold,
+           COALESCE(SUM(r.total_amount_cents), 0)::bigint AS booking_value_cents
+         FROM reservations r
+         JOIN events e ON e.id = r.event_id
+         WHERE e.organiser_id = $1
+           AND r.status = 'confirmed'
+           AND r.confirmed_at IS NOT NULL ${dateCond}
+         GROUP BY 1
+         ORDER BY 1 ASC
+         LIMIT 12`,
+        dateFilterParams
+      ),
+      pool.query(
+        `SELECT
+           to_char(date_trunc('month', r.confirmed_at), 'YYYY-MM') AS label,
+           COALESCE(SUM(r.seats), 0)::int AS tickets_sold,
+           COALESCE(SUM(r.total_amount_cents), 0)::bigint AS booking_value_cents
+         FROM reservations r
+         JOIN events e ON e.id = r.event_id
+         WHERE e.organiser_id = $1
+           AND r.status = 'confirmed'
+           AND r.confirmed_at IS NOT NULL ${dateCond}
+         GROUP BY 1
+         ORDER BY 1 ASC`,
+        dateFilterParams
+      ),
+      pool.query(
+        `WITH t AS (SELECT clock_timestamp() AS now_ts)
+         SELECT
+           CASE
+             WHEN r.status = 'held' AND r.expires_at <= t.now_ts THEN 'expired'
+             ELSE r.status
+           END AS status,
+           COUNT(r.id)::int AS count
+         FROM reservations r
+         CROSS JOIN t
+         JOIN events e ON e.id = r.event_id
+         WHERE e.organiser_id = $1 ${dateCond}
+         GROUP BY 1`,
+        dateFilterParams
+      ),
+      pool.query(
+        `WITH t AS (SELECT clock_timestamp() AS now_ts)
+         SELECT
+           e.id,
+           e.name,
+           e.category,
+           e.capacity,
+           COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'confirmed'), 0)::int AS confirmed_seats,
+           COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'held' AND r.expires_at > t.now_ts), 0)::int AS held_seats,
+           COALESCE(SUM(r.total_amount_cents) FILTER (WHERE r.status = 'confirmed'), 0)::bigint AS booking_value_cents
+         FROM events e
+         CROSS JOIN t
+         LEFT JOIN reservations r ON r.event_id = e.id
+         WHERE e.organiser_id = $1
+         GROUP BY e.id, t.now_ts
+         ORDER BY (COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'confirmed'), 0)) DESC, e.capacity DESC
+         LIMIT 10`,
+        [organiserId]
+      ),
+      pool.query(
+        `SELECT
+           e.category,
+           COUNT(DISTINCT e.id)::int AS event_count,
+           COALESCE(SUM(e.capacity), 0)::int AS total_capacity
+         FROM events e
+         WHERE e.organiser_id = $1
+         GROUP BY e.category
+         ORDER BY event_count DESC, e.category ASC`,
+        [organiserId]
+      ),
+      pool.query(
+        `WITH t AS (SELECT clock_timestamp() AS now_ts)
+         SELECT
+           COUNT(r.id)::int AS total_reservations,
+           COUNT(r.id) FILTER (WHERE r.status = 'confirmed')::int AS confirmed_bookings,
+           COALESCE(SUM(r.seats) FILTER (WHERE r.status = 'confirmed'), 0)::int AS tickets_sold,
+           COALESCE(SUM(r.total_amount_cents) FILTER (WHERE r.status = 'confirmed'), 0)::bigint AS total_booking_value_cents
+         FROM reservations r
+         CROSS JOIN t
+         JOIN events e ON e.id = r.event_id
+         WHERE e.organiser_id = $1 ${dateCond}`,
+        dateFilterParams
+      ),
+    ]);
+
+  const totals = financialRes.rows[0] || {
+    total_reservations: 0,
+    confirmed_bookings: 0,
+    tickets_sold: 0,
+    total_booking_value_cents: 0,
+  };
+  const totalValueCents = Number(totals.total_booking_value_cents || 0);
+  const avgBookingValueCents =
+    totals.confirmed_bookings > 0 ? Math.round(totalValueCents / totals.confirmed_bookings) : 0;
+  const conversionRatePct =
+    totals.total_reservations > 0
+      ? Number(((totals.confirmed_bookings / totals.total_reservations) * 100).toFixed(1))
+      : null;
+
+  const { summary } = await listOrganiserEventsWithStats(pool, organiserId);
+
+  return {
+    is_payment_connected: false,
+    financial_disclaimer:
+      'Figures represent confirmed booking value derived from ticket prices. No live payment gateway is integrated.',
+    weekly_ticket_sales: weeklyRes.rows.map((r) => ({
+      ...r,
+      booking_value_cents: Number(r.booking_value_cents || 0),
+    })),
+    monthly_booking_value: monthlyRes.rows.map((r) => ({
+      ...r,
+      booking_value_cents: Number(r.booking_value_cents || 0),
+    })),
+    booking_status: statusRes.rows,
+    event_popularity: popularityRes.rows.map((r) => ({
+      ...r,
+      booking_value_cents: Number(r.booking_value_cents || 0),
+    })),
+    seat_occupancy: {
+      confirmed: summary.total_confirmed,
+      held: summary.total_active_holds,
+      available: summary.total_available,
+      capacity: summary.total_capacity,
+    },
+    category_distribution: categoryRes.rows,
+    financial_summary: {
+      total_confirmed_value_cents: totalValueCents,
+      tickets_sold: totals.tickets_sold,
+      confirmed_bookings: totals.confirmed_bookings,
+      average_booking_value_cents: avgBookingValueCents,
+      conversion_rate_pct: conversionRatePct,
+      revenue_by_event: popularityRes.rows.map((r) => ({
+        event_id: r.id,
+        event_name: r.name,
+        category: r.category,
+        tickets_sold: r.confirmed_seats,
+        booking_value_cents: Number(r.booking_value_cents || 0),
+      })),
+      revenue_by_month: monthlyRes.rows.map((r) => ({
+        month: r.label,
+        tickets_sold: r.tickets_sold,
+        booking_value_cents: Number(r.booking_value_cents || 0),
+      })),
+    },
+  };
+}
+
 module.exports = {
   updateEventForOrganiser,
   deleteEventForOrganiser,
   listOrganiserEventsWithStats,
   getOrganiserEventReservations,
+  getOrganiserDashboard,
+  listOrganiserBookings,
+  listOrganiserCustomers,
+  getOrganiserAnalytics,
 };

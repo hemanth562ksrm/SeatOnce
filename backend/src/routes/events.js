@@ -1,3 +1,6 @@
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 const express = require('express');
 const { z } = require('zod');
 const { withTransaction } = require('../db');
@@ -17,11 +20,41 @@ const { AppError } = require('../middleware/errorHandler');
 
 const uuidSchema = z.string().uuid('Invalid event ID');
 
+const EVENT_CATEGORIES = [
+  'General',
+  'Music',
+  'Sports',
+  'Technology',
+  'Education',
+  'Entertainment',
+  'Food',
+  'Culture',
+  'Art',
+  'Business',
+];
+
+const SEAT_TIER_NAMES = ['Platinum', 'Gold', 'Silver', 'General', 'Student'];
+
 const eventNameSchema = z
   .string()
   .trim()
   .min(3, 'Event name must be at least 3 characters')
   .max(100, 'Event name must be at most 100 characters');
+
+const optionalTextSchema = (minLen, maxLen, label) =>
+  z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((val) => {
+      if (val === undefined) return undefined;
+      if (val === null) return null;
+      const trimmed = val.trim();
+      return trimmed === '' ? null : trimmed;
+    })
+    .refine(
+      (val) => val === undefined || val === null || (val.length >= minLen && val.length <= maxLen),
+      { message: `${label} must be between ${minLen} and ${maxLen} characters` }
+    );
 
 const optionalImageUrlSchema = z
   .union([z.string(), z.null()])
@@ -36,6 +69,9 @@ const optionalImageUrlSchema = z
     (val) => {
       if (val === undefined || val === null) return true;
       if (val.length > 500) return false;
+      if (/^\/(images|uploads)\/[a-zA-Z0-9._/-]+$/.test(val) && !val.includes('..')) {
+        return true;
+      }
       try {
         const parsed = new URL(val);
         return parsed.protocol === 'http:' || parsed.protocol === 'https:';
@@ -43,69 +79,101 @@ const optionalImageUrlSchema = z
         return false;
       }
     },
-    { message: 'Image URL must be a valid http:// or https:// URL (max 500 characters)' }
+    { message: 'Image URL must be a valid http://, https://, or /images/ path (max 500 chars)' }
   );
 
-const optionalLocationSchema = z
-  .union([z.string(), z.null()])
-  .optional()
-  .transform((val) => {
-    if (val === undefined) return undefined;
-    if (val === null) return null;
-    const trimmed = val.trim();
-    return trimmed === '' ? null : trimmed;
-  })
-  .refine((val) => val === undefined || val === null || (val.length >= 2 && val.length <= 120), {
-    message: 'Location must be between 2 and 120 characters',
-  });
+const optionalDateSchema = (label) =>
+  z
+    .union([z.string(), z.null()])
+    .optional()
+    .transform((val) => {
+      if (val === undefined) return undefined;
+      if (val === null) return null;
+      const trimmed = val.trim();
+      return trimmed === '' ? null : trimmed;
+    })
+    .refine((val) => val === undefined || val === null || !Number.isNaN(Date.parse(val)), {
+      message: `${label} must be a valid date/time`,
+    })
+    .transform((val) => {
+      if (val === undefined || val === null) return val;
+      return new Date(val).toISOString();
+    });
 
-const optionalEventDateSchema = z
-  .union([z.string(), z.null()])
-  .optional()
-  .transform((val) => {
-    if (val === undefined) return undefined;
-    if (val === null) return null;
-    const trimmed = val.trim();
-    return trimmed === '' ? null : trimmed;
+const seatTierSchema = z.object({
+  name: z.enum(SEAT_TIER_NAMES),
+  price_cents: z.number().int().min(0).max(100000000),
+  color: z.string().trim().max(32).optional(),
+});
+
+const categorySchema = z
+  .string()
+  .trim()
+  .refine((v) => EVENT_CATEGORIES.some((c) => c.toLowerCase() === v.toLowerCase()), {
+    message: `Category must be one of: ${EVENT_CATEGORIES.join(', ')}`,
   })
-  .refine((val) => val === undefined || val === null || !Number.isNaN(Date.parse(val)), {
-    message: 'Event date must be a valid date/time',
-  })
-  .transform((val) => {
-    if (val === undefined || val === null) return val;
-    return new Date(val).toISOString();
-  });
+  .transform((v) => EVENT_CATEGORIES.find((c) => c.toLowerCase() === v.toLowerCase()));
 
 const createEventSchema = z.object({
   name: eventNameSchema,
   capacity: z.number().int().min(1).max(100000),
+  category: categorySchema.optional(),
+  description: optionalTextSchema(3, 2000, 'Description'),
+  venue: optionalTextSchema(2, 160, 'Venue'),
   image_url: optionalImageUrlSchema,
-  event_date: optionalEventDateSchema,
-  location: optionalLocationSchema,
+  event_date: optionalDateSchema('Event date'),
+  end_date: optionalDateSchema('End date'),
+  location: optionalTextSchema(2, 120, 'Location'),
+  is_published: z.boolean().optional(),
+  base_price_cents: z.number().int().min(0).max(100000000).optional(),
+  seat_tiers: z.array(seatTierSchema).max(5).optional(),
 });
 
 const updateEventSchema = z
   .object({
     name: eventNameSchema.optional(),
     capacity: z.number().int().min(1).max(100000).optional(),
+    category: categorySchema.optional(),
+    description: optionalTextSchema(3, 2000, 'Description'),
+    venue: optionalTextSchema(2, 160, 'Venue'),
     image_url: optionalImageUrlSchema,
-    event_date: optionalEventDateSchema,
-    location: optionalLocationSchema,
+    event_date: optionalDateSchema('Event date'),
+    end_date: optionalDateSchema('End date'),
+    location: optionalTextSchema(2, 120, 'Location'),
+    is_published: z.boolean().optional(),
+    base_price_cents: z.number().int().min(0).max(100000000).optional(),
+    seat_tiers: z.array(seatTierSchema).max(5).optional(),
   })
   .refine(
-    (data) =>
-      data.name !== undefined ||
-      data.capacity !== undefined ||
-      data.image_url !== undefined ||
-      data.event_date !== undefined ||
-      data.location !== undefined,
-    {
-      message: 'Provide at least one field to update',
-    }
+    (data) => Object.values(data).some((v) => v !== undefined),
+    { message: 'Provide at least one field to update' }
   );
+
+const uploadSchema = z.object({
+  dataUrl: z.string().min(20).max(4 * 1024 * 1024),
+  filename: z.string().max(120).optional(),
+});
+
+function detectImageExtension(buf) {
+  if (buf.length >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return 'png';
+  }
+  if (buf.length >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'jpg';
+  }
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return 'webp';
+  }
+  return null;
+}
 
 function createEventsRouter(pool, config) {
   const router = express.Router();
+  const uploadsDir = path.join(__dirname, '..', '..', '..', 'frontend', 'uploads');
 
   const holdSchema = z
     .object({
@@ -140,53 +208,120 @@ function createEventsRouter(pool, config) {
       }
     });
 
-  // ADMIN only: create event + generate theatre seats transactionally
+  // ADMIN only: upload an event cover image (PNG / JPEG / WebP up to 2MB decoded)
+  router.post(
+    '/events/upload-image',
+    requireRole('ADMIN'),
+    express.json({ limit: '4mb' }),
+    async (req, res, next) => {
+      try {
+        const { dataUrl } = uploadSchema.parse(req.body);
+        const match = /^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=]+)$/i.exec(dataUrl);
+        if (!match) {
+          throw new AppError(400, 'INVALID_IMAGE', 'Only PNG, JPEG, or WebP base64 images are supported');
+        }
+        const buf = Buffer.from(match[2], 'base64');
+        if (buf.length === 0 || buf.length > 2 * 1024 * 1024) {
+          throw new AppError(400, 'IMAGE_TOO_LARGE', 'Image size must be between 1 byte and 2 MB');
+        }
+        const ext = detectImageExtension(buf);
+        if (!ext) {
+          throw new AppError(400, 'INVALID_IMAGE', 'Image file signature does not match PNG, JPEG, or WebP');
+        }
+        await fs.promises.mkdir(uploadsDir, { recursive: true });
+        const fileName = `${crypto.randomUUID()}.${ext}`;
+        await fs.promises.writeFile(path.join(uploadsDir, fileName), buf);
+        return res.status(201).json({ image_url: `/uploads/${fileName}` });
+      } catch (err) {
+        return next(err);
+      }
+    }
+  );
+
+  // ADMIN only: create event + generate theatre seats & tiers transactionally
   router.post('/events', requireRole('ADMIN'), async (req, res, next) => {
     try {
-      const { name, capacity, image_url, event_date, location } = createEventSchema.parse(req.body);
+      const payload = createEventSchema.parse(req.body);
+      const {
+        name,
+        capacity,
+        category,
+        description,
+        venue,
+        image_url,
+        event_date,
+        end_date,
+        location,
+        is_published,
+        base_price_cents,
+        seat_tiers,
+      } = payload;
+
+      const resolvedBasePrice =
+        base_price_cents !== undefined
+          ? base_price_cents
+          : seat_tiers && seat_tiers.length > 0
+            ? Math.min(...seat_tiers.map((t) => t.price_cents))
+            : 0;
+
       const event = await withTransaction(pool, async (client) => {
         const result = await client.query(
-          `INSERT INTO events (name, capacity, organiser_id, image_url, event_date, location)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           RETURNING id, name, capacity, organiser_id, image_url, event_date, location, created_at`,
-          [name, capacity, req.user.id, image_url ?? null, event_date ?? null, location ?? null]
+          `INSERT INTO events (
+             name, capacity, organiser_id, category, description, venue,
+             image_url, event_date, end_date, location, is_published, base_price_cents
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+           RETURNING id, name, capacity, organiser_id, category, description, venue,
+                     image_url, event_date, end_date, location, is_demo, is_published,
+                     base_price_cents, created_at`,
+          [
+            name,
+            capacity,
+            req.user.id,
+            category || 'General',
+            description ?? null,
+            venue ?? null,
+            image_url ?? null,
+            event_date ?? null,
+            end_date ?? null,
+            location ?? null,
+            is_published !== undefined ? is_published : true,
+            resolvedBasePrice,
+          ]
         );
         const created = result.rows[0];
-        await generateSeatsForEvent(client, created.id, created.capacity);
-        return created;
+        await generateSeatsForEvent(client, created.id, created.capacity, {
+          seatTiers: seat_tiers || null,
+          basePriceCents: resolvedBasePrice,
+        });
+        return getEventAvailability(client, created.id);
       });
-      return res.status(201).json({
-        ...event,
-        active_holds: 0,
-        confirmed: 0,
-        seats_in_use: 0,
-        available: event.capacity,
-      });
+
+      return res.status(201).json(event);
     } catch (err) {
       return next(err);
     }
   });
 
-  // ADMIN + organizer only: update event metadata or capacity
-  router.patch('/events/:id', requireRole('ADMIN'), async (req, res, next) => {
+  async function handleUpdateEvent(req, res, next) {
     try {
       const eventId = uuidSchema.parse(req.params.id);
-      const { name, capacity, image_url, event_date, location } = updateEventSchema.parse(req.body);
+      const data = updateEventSchema.parse(req.body);
 
       const updated = await updateEventForOrganiser(pool, {
         eventId,
         organiserId: req.user.id,
-        name,
-        capacity,
-        image_url,
-        event_date,
-        location,
+        ...data,
       });
       return res.status(200).json(updated);
     } catch (err) {
       return next(err);
     }
-  });
+  }
+
+  // ADMIN + organizer only: update event metadata, pricing, or capacity
+  router.patch('/events/:id', requireRole('ADMIN'), handleUpdateEvent);
+  router.put('/events/:id', requireRole('ADMIN'), handleUpdateEvent);
 
   // ADMIN + organizer only: delete event if it has no reservations
   router.delete('/events/:id', requireRole('ADMIN'), async (req, res, next) => {
@@ -204,8 +339,48 @@ function createEventsRouter(pool, config) {
 
   router.get('/events', async (req, res, next) => {
     try {
-      const events = await queryEventsAvailability(pool);
-      return res.status(200).json({ events });
+      const hasQueryFilters =
+        req.query.q !== undefined ||
+        req.query.category !== undefined ||
+        req.query.location !== undefined ||
+        req.query.date !== undefined ||
+        req.query.sort !== undefined ||
+        req.query.page !== undefined ||
+        req.query.limit !== undefined;
+
+      if (!hasQueryFilters) {
+        const events = await queryEventsAvailability(pool);
+        return res.status(200).json({ events, total: events.length, categories: EVENT_CATEGORIES });
+      }
+
+      const filters = {
+        q: typeof req.query.q === 'string' ? req.query.q : null,
+        category: typeof req.query.category === 'string' ? req.query.category : null,
+        location: typeof req.query.location === 'string' ? req.query.location : null,
+        date: typeof req.query.date === 'string' ? req.query.date : null,
+        sort: typeof req.query.sort === 'string' ? req.query.sort : 'upcoming',
+        includeUnpublished: req.user.role === 'ADMIN' && req.query.include_unpublished === 'true',
+      };
+
+      const allMatching = await queryEventsAvailability(pool, { filters });
+      const total = allMatching.length;
+      const limit = req.query.limit ? Math.min(100, Math.max(1, Number(req.query.limit) || 12)) : total || 12;
+      const page = req.query.page ? Math.max(1, Number(req.query.page) || 1) : 1;
+      const offset = (page - 1) * limit;
+      const paged = req.query.limit || req.query.page ? allMatching.slice(offset, offset + limit) : allMatching;
+
+      const locations = Array.from(
+        new Set(allMatching.map((e) => e.location).filter(Boolean))
+      ).sort();
+
+      return res.status(200).json({
+        events: paged,
+        total,
+        page,
+        limit,
+        categories: EVENT_CATEGORIES,
+        locations,
+      });
     } catch (err) {
       return next(err);
     }
@@ -227,9 +402,13 @@ function createEventsRouter(pool, config) {
   router.get('/events/:id/seats', async (req, res, next) => {
     try {
       const eventId = uuidSchema.parse(req.params.id);
+      const category = typeof req.query.category === 'string' && req.query.category !== 'All'
+        ? req.query.category
+        : null;
       const seatMap = await getEventSeatMap(pool, {
         eventId,
         callerUserId: req.user.id,
+        category,
       });
       if (!seatMap) {
         throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
@@ -237,6 +416,7 @@ function createEventsRouter(pool, config) {
       return res.status(200).json({
         ...seatMap,
         max_per_hold: config.maxPerHold,
+        hold_ttl_seconds: config.holdTtlSeconds,
       });
     } catch (err) {
       return next(err);
@@ -261,7 +441,7 @@ function createEventsRouter(pool, config) {
     }
   });
 
-  router.post('/events/:id/hold', async (req, res, next) => {
+  async function handleHoldCreate(req, res, next) {
     try {
       const eventId = uuidSchema.parse(req.params.id);
       const { seats, seat_ids } = holdSchema.parse(req.body);
@@ -278,7 +458,10 @@ function createEventsRouter(pool, config) {
     } catch (err) {
       return next(err);
     }
-  });
+  }
+
+  router.post('/events/:id/hold', handleHoldCreate);
+  router.post('/events/:id/holds', handleHoldCreate);
 
   // ADMIN + organizer only: reconcile report for an event they organize
   router.get('/events/:id/reconcile', requireRole('ADMIN'), async (req, res, next) => {
@@ -316,4 +499,4 @@ function createEventsRouter(pool, config) {
   return router;
 }
 
-module.exports = { createEventsRouter };
+module.exports = { createEventsRouter, EVENT_CATEGORIES, SEAT_TIER_NAMES };

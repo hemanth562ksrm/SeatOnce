@@ -1,5 +1,6 @@
 const { withTransaction } = require('../db');
 const { AppError } = require('../middleware/errorHandler');
+const { createNotification } = require('./notificationService');
 
 class IdempotencyConflictRollback extends Error {
   constructor() {
@@ -33,12 +34,13 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
     return await withTransaction(pool, async (client) => {
       // Lock event row first (global lock order: events -> reservations)
       const eventRes = await client.query(
-        'SELECT id FROM events WHERE id = $1 FOR UPDATE',
+        'SELECT id, name FROM events WHERE id = $1 FOR UPDATE',
         [eventId]
       );
       if (eventRes.rows.length === 0) {
         throw new AppError(404, 'EVENT_NOT_FOUND', 'Event not found');
       }
+      const eventName = eventRes.rows[0].name;
 
       // Read clock_timestamp() ONCE after acquiring the event row lock
       const timeRes = await client.query('SELECT clock_timestamp()::text AS now_ts');
@@ -67,6 +69,7 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
       // Lock reservation row FOR UPDATE and re-check ownership, status, and expiry
       const resRowResult = await client.query(
         `SELECT id, event_id, user_id, seats, status, expires_at, created_at, confirmed_at, cancelled_at,
+                total_amount_cents, booking_code,
                 (expires_at <= $3::timestamptz) AS is_expired
          FROM reservations
          WHERE id = $1 AND user_id = $2
@@ -91,12 +94,18 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
         );
       }
 
+      const bookingCode =
+        current.booking_code || `SO-${current.id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+
       const updateRes = await client.query(
         `UPDATE reservations
-         SET status = 'confirmed', confirmed_at = $3::timestamptz
+         SET status = 'confirmed',
+             confirmed_at = $3::timestamptz,
+             booking_code = COALESCE(booking_code, $4)
          WHERE id = $1 AND user_id = $2
-         RETURNING id, event_id, user_id, seats, status, expires_at, created_at, confirmed_at, cancelled_at`,
-        [holdId, userId, nowTs]
+         RETURNING id, event_id, user_id, seats, status, expires_at, created_at, confirmed_at, cancelled_at,
+                   total_amount_cents, booking_code`,
+        [holdId, userId, nowTs, bookingCode]
       );
 
       await client.query(
@@ -107,7 +116,7 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
       );
 
       const seatsRes = await client.query(
-        `SELECT s.seat_code
+        `SELECT s.seat_code, s.category_name, COALESCE(rs.price_cents, s.price_cents, 0)::int AS price_cents
          FROM reservation_seats rs
          JOIN seats s ON s.id = rs.seat_id
          WHERE rs.reservation_id = $1
@@ -116,13 +125,18 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
       );
 
       const updated = updateRes.rows[0];
+      const seatCodes = seatsRes.rows.map((r) => r.seat_code);
       const responseBody = JSON.parse(
         JSON.stringify({
           id: updated.id,
+          booking_code: updated.booking_code || bookingCode,
           event_id: updated.event_id,
           user_id: updated.user_id,
           seats: updated.seats,
-          seat_ids: seatsRes.rows.map((r) => r.seat_code),
+          seat_ids: seatCodes,
+          seat_details: seatsRes.rows,
+          total_amount_cents: updated.total_amount_cents || 0,
+          payment_status: 'booking_only',
           status: updated.status,
           expires_at: updated.expires_at,
           created_at: updated.created_at,
@@ -142,6 +156,15 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
       if (insertIdemRes.rows.length === 0) {
         throw new IdempotencyConflictRollback();
       }
+
+      await createNotification(client, {
+        userId,
+        eventId,
+        reservationId: holdId,
+        type: 'booking_confirmed',
+        title: 'Booking confirmed',
+        message: `Confirmed seat(s) ${seatCodes.join(', ')} (${updated.booking_code || bookingCode}) for "${eventName}".`,
+      });
 
       return responseBody;
     });
@@ -164,11 +187,6 @@ async function confirmHold(pool, { holdId, userId, idempotencyKey }) {
         }
         return winner.response_json;
       }
-      throw new AppError(
-        409,
-        'IDEMPOTENCY_CONFLICT',
-        'Concurrent idempotency conflict; please retry'
-      );
     }
     throw err;
   }

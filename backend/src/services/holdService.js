@@ -1,18 +1,20 @@
+const crypto = require('crypto');
 const { withTransaction } = require('../db');
 const { AppError } = require('../middleware/errorHandler');
 const { getEventAvailability } = require('./eventQueries');
 const { expireStaleHoldsForEvent } = require('./seatService');
+const { createNotification } = require('./notificationService');
 
 /**
  * Atomically creates a seat hold for an event.
  * Lock order: events row (FOR UPDATE) -> read clock_timestamp() -> expire stale holds ->
  *             check derived availability -> lock specific/available seats FOR UPDATE ->
- *             insert reservation + reservation_seats.
+ *             insert reservation + reservation_seats -> create notification.
  */
 async function createHold(pool, { eventId, userId, seats, seatIds = null, ttlSeconds }) {
   return withTransaction(pool, async (client) => {
     const eventRes = await client.query(
-      'SELECT id, capacity FROM events WHERE id = $1 FOR UPDATE',
+      'SELECT id, name, capacity FROM events WHERE id = $1 FOR UPDATE',
       [eventId]
     );
 
@@ -51,7 +53,7 @@ async function createHold(pool, { eventId, userId, seats, seatIds = null, ttlSec
     let allocatedSeats;
     if (requestedCodes) {
       const seatRowsRes = await client.query(
-        `SELECT id, seat_code, is_disabled
+        `SELECT id, seat_code, category_name, price_cents, is_disabled
          FROM seats
          WHERE event_id = $1 AND seat_code = ANY($2::text[])
          ORDER BY seat_index ASC
@@ -88,7 +90,7 @@ async function createHold(pool, { eventId, userId, seats, seatIds = null, ttlSec
       allocatedSeats = seatRowsRes.rows;
     } else {
       const freeRes = await client.query(
-        `SELECT s.id, s.seat_code
+        `SELECT s.id, s.seat_code, s.category_name, s.price_cents
          FROM seats s
          WHERE s.event_id = $1
            AND s.is_disabled = FALSE
@@ -113,20 +115,40 @@ async function createHold(pool, { eventId, userId, seats, seatIds = null, ttlSec
       allocatedSeats = freeRes.rows;
     }
 
+    const totalAmountCents = allocatedSeats.reduce((sum, s) => sum + (s.price_cents || 0), 0);
+    const reservationId = crypto.randomUUID();
+    const bookingCode = `SO-${reservationId.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
+
     const insertRes = await client.query(
-      `INSERT INTO reservations (event_id, user_id, seats, status, expires_at, created_at)
-       VALUES ($1, $2, $3, 'held', $4::timestamptz + make_interval(secs => $5), $4::timestamptz)
-       RETURNING id, event_id, user_id, seats, status, expires_at, created_at, $4::timestamptz AS server_time`,
-      [eventId, userId, allocatedSeats.length, nowTs, ttlSeconds]
+      `INSERT INTO reservations (id, event_id, user_id, seats, status, expires_at, created_at, total_amount_cents, booking_code)
+       VALUES ($1, $2, $3, $4, 'held', $5::timestamptz + make_interval(secs => $6), $5::timestamptz, $7, $8)
+       RETURNING id, event_id, user_id, seats, status, expires_at, created_at, total_amount_cents, booking_code, $5::timestamptz AS server_time`,
+      [
+        reservationId,
+        eventId,
+        userId,
+        allocatedSeats.length,
+        nowTs,
+        ttlSeconds,
+        totalAmountCents,
+        bookingCode,
+      ]
     );
 
     const row = insertRes.rows[0];
 
     try {
       await client.query(
-        `INSERT INTO reservation_seats (reservation_id, event_id, seat_id, status, expires_at)
-         SELECT $1, $2, unnest($3::uuid[]), 'held', $4::timestamptz`,
-        [row.id, eventId, allocatedSeats.map((s) => s.id), row.expires_at]
+        `INSERT INTO reservation_seats (reservation_id, event_id, seat_id, status, expires_at, price_cents)
+         SELECT $1, $2, u.seat_id, 'held', $4::timestamptz, u.price_cents
+         FROM unnest($3::uuid[], $5::int[]) AS u(seat_id, price_cents)`,
+        [
+          row.id,
+          eventId,
+          allocatedSeats.map((s) => s.id),
+          row.expires_at,
+          allocatedSeats.map((s) => s.price_cents || 0),
+        ]
       );
     } catch (err) {
       if (err && err.code === '23505') {
@@ -135,12 +157,29 @@ async function createHold(pool, { eventId, userId, seats, seatIds = null, ttlSec
       throw err;
     }
 
+    const seatCodes = allocatedSeats.map((s) => s.seat_code);
+    await createNotification(client, {
+      userId,
+      eventId,
+      reservationId: row.id,
+      type: 'hold_created',
+      title: 'Temporary seat hold active',
+      message: `Held seat(s) ${seatCodes.join(', ')} for "${event.name}". Confirm within ${Math.round(ttlSeconds / 60)} minute(s).`,
+    });
+
     return {
       id: row.id,
+      booking_code: row.booking_code,
       event_id: row.event_id,
       user_id: row.user_id,
       seats: row.seats,
-      seat_ids: allocatedSeats.map((s) => s.seat_code),
+      seat_ids: seatCodes,
+      seat_details: allocatedSeats.map((s) => ({
+        seat_code: s.seat_code,
+        category_name: s.category_name || 'General',
+        price_cents: s.price_cents || 0,
+      })),
+      total_amount_cents: row.total_amount_cents,
       status: row.status,
       expires_at: row.expires_at,
       created_at: row.created_at,

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Traditional Cultural Festival">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b0764"/>
+      <stop offset="55%" stop-color="#7c2d12"/>
+      <stop offset="100%" stop-color="#451a03"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#bg)"/>
+  <circle cx="400" cy="235" r="145" fill="#F47B35" fill-opacity="0.16" stroke="#fbbf24" stroke-width="3" stroke-dasharray="10 8"/>
+  <circle cx="400" cy="235" r="105" fill="#f59e0b" fill-opacity="0.18" stroke="#F47B35" stroke-width="3"/>
+  <path d="M400,120 C445,180 455,240 400,315 C345,240 355,180 400,120 Z" fill="#F47B35" opacity="0.9"/>
+  <path d="M400,315 C460,255 510,210 515,170 C475,180 430,220 400,315 Z" fill="#fbbf24" opacity="0.85"/>
+  <path d="M400,315 C340,255 290,210 285,170 C325,180 370,220 400,315 Z" fill="#fbbf24" opacity="0.85"/>
+  <ellipse cx="400" cy="340" rx="110" ry="20" fill="#9a3412" stroke="#fde68a" stroke-width="3"/>
+</svg>

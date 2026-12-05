@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Food and Culinary Festival">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#431407"/>
+      <stop offset="55%" stop-color="#7c2d12"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#bg)"/>
+  <path d="M0,70 Q200,130 400,70 T800,70" fill="none" stroke="#fde68a" stroke-width="3" opacity="0.55"/>
+  <circle cx="140" cy="95" r="22" fill="#F47B35" opacity="0.9"/><circle cx="270" cy="112" r="20" fill="#fbbf24" opacity="0.88"/>
+  <circle cx="400" cy="92" r="22" fill="#fb7185" opacity="0.85"/><circle cx="530" cy="112" r="20" fill="#F47B35" opacity="0.9"/>
+  <circle cx="660" cy="95" r="22" fill="#fbbf24" opacity="0.88"/>
+  <circle cx="400" cy="275" r="92" fill="#fff7ed" stroke="#F47B35" stroke-width="8"/>
+  <circle cx="400" cy="275" r="62" fill="#fed7aa" opacity="0.7"/>
+  <path d="M355,215 Q345,190 365,170 M400,205 Q390,180 410,160 M445,215 Q435,190 455,170" fill="none" stroke="#fde68a" stroke-width="5" stroke-linecap="round"/>
+</svg>

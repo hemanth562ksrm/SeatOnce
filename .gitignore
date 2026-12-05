@@ -13,3 +13,5 @@ backend/.embedded-pg/
 .DS_Store
 Thumbs.db
 *.log
+frontend/uploads/*
+!frontend/uploads/.gitkeep

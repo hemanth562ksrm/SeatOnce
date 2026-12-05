@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" role="img" aria-label="Music Concert">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="55%" stop-color="#1e1b4b"/>
+      <stop offset="100%" stop-color="#431407"/>
+    </linearGradient>
+    <radialGradient id="spot1" cx="50%" cy="20%" r="60%">
+      <stop offset="0%" stop-color="#F47B35" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#F47B35" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#bg)"/>
+  <rect width="800" height="450" fill="url(#spot1)"/>
+  <polygon points="180,0 80,450 280,450" fill="#F47B35" fill-opacity="0.1"/>
+  <polygon points="400,0 260,450 540,450" fill="#fb923c" fill-opacity="0.14"/>
+  <polygon points="620,0 520,450 720,450" fill="#818cf8" fill-opacity="0.1"/>
+  <g fill="#F47B35" opacity="0.88">
+    <rect x="210" y="210" width="14" height="90" rx="7"/>
+    <rect x="242" y="170" width="14" height="130" rx="7"/>
+    <rect x="274" y="130" width="14" height="170" rx="7"/>
+    <rect x="306" y="185" width="14" height="115" rx="7"/>
+    <rect x="338" y="110" width="14" height="190" rx="7"/>
+    <rect x="370" y="150" width="14" height="150" rx="7"/>
+    <rect x="402" y="95" width="14" height="205" rx="7" fill="#fbbf24"/>
+    <rect x="434" y="140" width="14" height="160" rx="7"/>
+    <rect x="466" y="180" width="14" height="120" rx="7"/>
+    <rect x="498" y="125" width="14" height="175" rx="7"/>
+    <rect x="530" y="175" width="14" height="125" rx="7"/>
+    <rect x="562" y="220" width="14" height="80" rx="7"/>
+  </g>
+  <path d="M0,380 Q100,340 200,380 T400,375 T600,380 T800,365 L800,450 L0,450 Z" fill="#090d1a" opacity="0.75"/>
+  <circle cx="400" cy="70" r="6" fill="#fde68a"/>
+  <circle cx="180" cy="52" r="5" fill="#fb923c"/>
+  <circle cx="620" cy="52" r="5" fill="#a5b4fc"/>
+</svg>
