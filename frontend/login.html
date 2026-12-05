@@ -17,6 +17,7 @@
       <h1 class="page-title">Log in</h1>
       <p class="page-subtitle">Access live events, seat maps, bookings, and event management.</p>
 
+      <div id="login-success" class="form-success hidden" role="status" style="margin-top: 16px;"></div>
       <div id="login-alert" class="form-alert hidden" role="alert" style="margin-top: 16px;"></div>
 
       <form id="login-form" class="form-grid" style="margin-top: 22px;" novalidate>
@@ -28,7 +29,10 @@
 
         <div class="field">
           <label for="login-password">Password</label>
-          <input id="login-password" class="input" type="password" required minlength="8" autocomplete="current-password" />
+          <div class="password-wrap">
+            <input id="login-password" class="input" type="password" required minlength="8" autocomplete="current-password" />
+            <button id="toggle-login-password" type="button" class="password-toggle" aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
           <span class="field-hint">Minimum 8 characters.</span>
           <div id="login-password-error" class="field-error hidden"></div>
         </div>

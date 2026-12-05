@@ -1,4 +1,5 @@
 const nodemailer = require('nodemailer');
+const { AppError } = require('../middleware/errorHandler');
 
 function escapeHtml(value) {
   return String(value || '')
@@ -25,11 +26,12 @@ function createEmailService(config, customTransport = null) {
     });
   }
 
+  function isConfigured() {
+    return Boolean(transport);
+  }
+
   async function sendPasswordResetEmail({ to, name, resetUrl, ttlMinutes }) {
     if (!transport) {
-      if (process.env.NODE_ENV !== 'test') {
-        console.warn('[MAILER] SMTP_HOST not configured; password reset email was not dispatched');
-      }
       return { sent: false, configured: false };
     }
 
@@ -62,18 +64,29 @@ function createEmailService(config, customTransport = null) {
       </div>
     `;
 
-    await transport.sendMail({
-      from: config.smtp?.from || 'SeatOnce <no-reply@seatonce.local>',
-      to,
-      subject: 'Reset your SeatOnce password',
-      text,
-      html,
-    });
-
-    return { sent: true, configured: true };
+    try {
+      const info = await transport.sendMail({
+        from: config.smtp?.from || 'SeatOnce <no-reply@seatonce.local>',
+        to,
+        subject: 'Reset your SeatOnce password',
+        text,
+        html,
+      });
+      return { sent: true, configured: true, messageId: info?.messageId || null };
+    } catch (err) {
+      console.error('[MAILER] SMTP delivery failed:', err && err.message ? err.message : err);
+      const isProd = process.env.NODE_ENV === 'production';
+      throw new AppError(
+        502,
+        'EMAIL_DELIVERY_FAILED',
+        isProd
+          ? 'Unable to send password reset email at this time. Please try again later.'
+          : `Failed to send password reset email via SMTP (${err.message || 'unknown SMTP error'}). Check SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM.`
+      );
+    }
   }
 
-  return { sendPasswordResetEmail };
+  return { isConfigured, sendPasswordResetEmail };
 }
 
 module.exports = { createEmailService };

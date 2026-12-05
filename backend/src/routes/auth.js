@@ -10,13 +10,29 @@ const { createAuthRateLimiter } = require('../middleware/security');
 const { createEmailService } = require('../services/emailService');
 const { recordAuditLog } = require('../services/auditService');
 
-const signupSchema = z.object({
-  email: z.string().trim().toLowerCase().email().max(254),
-  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
-  name: z.string().trim().min(1, 'Name is required').max(200),
-});
+const strongPasswordSchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters')
+  .max(128, 'Password must be at most 128 characters')
+  .regex(/[A-Za-z]/, 'Password must include at least one letter')
+  .regex(/\d/, 'Password must include at least one number');
 
-const adminSignupSchema = signupSchema.extend({
+const signupSchema = z
+  .object({
+    email: z.string().trim().toLowerCase().email().max(254),
+    password: strongPasswordSchema,
+    confirmPassword: z.string().optional(),
+    name: z.string().trim().min(1, 'Name is required').max(200),
+  })
+  .refine((d) => d.confirmPassword === undefined || d.password === d.confirmPassword, {
+    path: ['confirmPassword'],
+    message: 'Passwords do not match',
+  });
+
+const adminSignupSchema = z.object({
+  email: z.string().trim().toLowerCase().email().max(254),
+  password: strongPasswordSchema,
+  name: z.string().trim().min(1, 'Name is required').max(200),
   inviteCode: z.string().min(1, 'Invite code is required').max(256),
 });
 
@@ -37,8 +53,8 @@ const validateResetTokenSchema = z.object({
 const resetPasswordSchema = z
   .object({
     token: z.string().trim().min(32, 'Invalid reset token').max(256),
-    password: z.string().min(8, 'Password must be at least 8 characters').max(128),
-    confirmPassword: z.string().min(8, 'Confirm password must match').max(128),
+    password: strongPasswordSchema,
+    confirmPassword: z.string().min(1, 'Confirm password is required').max(128),
   })
   .refine((d) => d.password === d.confirmPassword, {
     path: ['confirmPassword'],
@@ -83,6 +99,12 @@ function createAuthRouter(pool, config, emailService = null) {
   router.post('/auth/signup', rateLimiter, async (req, res, next) => {
     try {
       const { email, password, name } = signupSchema.parse(req.body);
+
+      const existingRes = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+      if (existingRes.rows.length > 0) {
+        throw new AppError(409, 'EMAIL_EXISTS', 'An account with this email already exists');
+      }
+
       const passwordHash = await bcrypt.hash(password, config.bcryptRounds);
 
       let result;
@@ -203,6 +225,21 @@ function createAuthRouter(pool, config, emailService = null) {
   router.post('/auth/forgot-password', rateLimiter, async (req, res, next) => {
     try {
       const { email } = forgotPasswordSchema.parse(req.body);
+
+      // Fail loudly (without leaking account existence) if SMTP email transport is not configured
+      const mailerReady =
+        typeof mailer.isConfigured === 'function' ? mailer.isConfigured() : true;
+      if (!mailerReady) {
+        const isProd = process.env.NODE_ENV === 'production';
+        throw new AppError(
+          503,
+          'SMTP_NOT_CONFIGURED',
+          isProd
+            ? 'Password reset email delivery is currently unavailable. Please contact support.'
+            : 'Email service (SMTP) is not configured in development. Configure SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, SMTP_FROM, and FRONTEND_URL in backend/.env.'
+        );
+      }
+
       const ttlMinutes = config.resetTokenTtlMinutes || 15;
       const ttlSeconds = Math.max(60, Math.round(ttlMinutes * 60));
 
@@ -228,16 +265,24 @@ function createAuthRouter(pool, config, emailService = null) {
 
         const hostHeader = req.get('host');
         const originBase =
+          config.frontendUrl ||
           config.appBaseUrl ||
           (hostHeader ? `${req.protocol}://${hostHeader}` : `http://localhost:${config.port || 3000}`);
         const resetUrl = `${originBase.replace(/\/$/, '')}/reset-password.html?token=${encodeURIComponent(rawToken)}`;
 
-        await mailer.sendPasswordResetEmail({
+        const mailResult = await mailer.sendPasswordResetEmail({
           to: user.email,
           name: user.name,
           resetUrl,
           ttlMinutes,
         });
+        if (!mailResult || !mailResult.sent) {
+          throw new AppError(
+            503,
+            'SMTP_NOT_CONFIGURED',
+            'Email service (SMTP) is not configured. Cannot dispatch password reset email.'
+          );
+        }
 
         await recordAuditLog(pool, {
           actor: { id: user.id, email: user.email, role: user.role },

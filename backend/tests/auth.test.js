@@ -1,13 +1,16 @@
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcrypt');
 const request = require('supertest');
 const { createTestPool, resetDb, buildTestApp } = require('./helpers/dbHelper');
 
 describe('Auth and health endpoints', () => {
   let pool;
   let app;
+  let config;
 
   beforeAll(async () => {
     pool = createTestPool(25);
-    ({ app } = buildTestApp(pool));
+    ({ app, config } = buildTestApp(pool));
   });
 
   afterAll(async () => {
@@ -30,23 +33,52 @@ describe('Auth and health endpoints', () => {
     const res = await request(app).post('/auth/signup').send({
       email: '  Alice@Example.COM ',
       password: 'Password123',
+      confirmPassword: 'Password123',
       name: 'Alice',
+      role: 'ADMIN',
     });
 
     expect(res.status).toBe(201);
     expect(res.body.token).toEqual(expect.any(String));
     expect(res.body.user.email).toBe('alice@example.com');
+    expect(res.body.user.role).toBe('USER');
     expect(res.body.user.password_hash).toBeUndefined();
+
+    const dbRow = await pool.query('SELECT password_hash, role FROM users WHERE id = $1', [res.body.user.id]);
+    expect(dbRow.rows[0].role).toBe('USER');
+    expect(dbRow.rows[0].password_hash).not.toBe('Password123');
+    expect(await bcrypt.compare('Password123', dbRow.rows[0].password_hash)).toBe(true);
+
+    const decoded = jwt.verify(res.body.token, config.jwtSecret);
+    expect(decoded.sub).toBe(res.body.user.id);
+    expect(decoded.role).toBe('USER');
 
     const dup = await request(app).post('/auth/signup').send({
       email: 'alice@example.com',
       password: 'Password123',
+      confirmPassword: 'Password123',
       name: 'Alice Two',
     });
     expect(dup.status).toBe(409);
   });
 
-  test('POST /auth/signup rejects short passwords and invalid emails', async () => {
+  test('POST /auth/signup rejects mismatched confirmPassword, weak passwords, and invalid emails', async () => {
+    const mismatch = await request(app).post('/auth/signup').send({
+      email: 'bob@example.com',
+      password: 'Password123',
+      confirmPassword: 'DifferentPassword123',
+      name: 'Bob',
+    });
+    expect(mismatch.status).toBe(400);
+
+    const weakPw = await request(app).post('/auth/signup').send({
+      email: 'bob@example.com',
+      password: 'lettersonlypassword',
+      confirmPassword: 'lettersonlypassword',
+      name: 'Bob',
+    });
+    expect(weakPw.status).toBe(400);
+
     const shortPw = await request(app).post('/auth/signup').send({
       email: 'bob@example.com',
       password: 'short',
@@ -83,7 +115,7 @@ describe('Auth and health endpoints', () => {
     expect(wrong.status).toBe(401);
   });
 
-  test('Protected routes reject missing or invalid JWT with 401', async () => {
+  test('Protected routes reject missing, invalid, or expired JWT with 401', async () => {
     const noToken = await request(app).get('/events');
     expect(noToken.status).toBe(401);
 
@@ -91,6 +123,16 @@ describe('Auth and health endpoints', () => {
       .get('/me/reservations')
       .set('Authorization', 'Bearer not.a.jwt');
     expect(badToken.status).toBe(401);
+
+    const expiredToken = jwt.sign(
+      { sub: '00000000-0000-0000-0000-000000000001', role: 'USER', tv: 1 },
+      config.jwtSecret,
+      { expiresIn: -10 }
+    );
+    const expiredRes = await request(app)
+      .get('/api/auth/me')
+      .set('Authorization', `Bearer ${expiredToken}`);
+    expect(expiredRes.status).toBe(401);
   });
 
   test('Valid JWT for a deleted or missing DB user returns 401 instead of 500 on hold', async () => {

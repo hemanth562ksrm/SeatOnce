@@ -1,11 +1,14 @@
 import { apiRequest } from './api.js';
-import { getHomeForRole, isLoggedIn, setSession, renderNavbar } from './auth.js';
-import { setButtonLoading, showToast, svgIcon } from './ui.js';
+import { getHomeForRole, setSession, verifyAndRestoreSession, renderNavbar } from './auth.js';
+import {
+  bindPasswordToggle,
+  setButtonLoading,
+  setFieldError,
+  setFormBanner,
+  showToast,
+} from './ui.js';
 
-if (isLoggedIn()) {
-  window.location.replace(getHomeForRole());
-}
-
+verifyAndRestoreSession({ redirectIfAuthenticated: true });
 renderNavbar('login');
 
 const form = document.getElementById('login-form');
@@ -14,42 +17,23 @@ const passwordInput = document.getElementById('login-password');
 const rememberInput = document.getElementById('login-remember');
 const submitBtn = document.getElementById('login-submit');
 const alertBox = document.getElementById('login-alert');
+const successBox = document.getElementById('login-success');
 const emailError = document.getElementById('login-email-error');
 const passwordError = document.getElementById('login-password-error');
 
-function setFieldError(input, errEl, msg) {
-  if (!msg) {
-    input.removeAttribute('aria-invalid');
-    errEl.textContent = '';
-    errEl.classList.add('hidden');
-    return;
-  }
-  input.setAttribute('aria-invalid', 'true');
-  errEl.textContent = '';
-  errEl.appendChild(
-    svgIcon('M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', { size: 16 })
-  );
-  errEl.appendChild(document.createTextNode(msg));
-  errEl.classList.remove('hidden');
-}
+bindPasswordToggle(passwordInput, document.getElementById('toggle-login-password'));
 
-function setFormAlert(msg) {
-  if (!msg) {
-    alertBox.textContent = '';
-    alertBox.classList.add('hidden');
-    return;
-  }
-  alertBox.textContent = '';
-  alertBox.appendChild(
-    svgIcon('M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', { size: 16 })
-  );
-  alertBox.appendChild(document.createTextNode(msg));
-  alertBox.classList.remove('hidden');
+const params = new URLSearchParams(window.location.search);
+if (params.get('registered') === '1') {
+  setFormBanner(successBox, 'Account created successfully. Please log in to continue.', 'success');
+} else if (params.get('reset') === 'success') {
+  setFormBanner(successBox, 'Your password has been reset successfully. Please log in with your new password.', 'success');
 }
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  setFormAlert('');
+  setFormBanner(alertBox, '');
+  setFormBanner(successBox, '');
 
   const email = emailInput.value.trim();
   const password = passwordInput.value;
@@ -74,7 +58,7 @@ form.addEventListener('submit', async (e) => {
     setSession({ ...data, rememberMe });
     window.location.replace(getHomeForRole(data.user));
   } catch (err) {
-    setFormAlert(err.message);
+    setFormBanner(alertBox, err.message);
     showToast(err.message, 'error');
     setButtonLoading(submitBtn, false);
   }

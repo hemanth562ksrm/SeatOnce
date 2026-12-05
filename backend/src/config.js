@@ -13,6 +13,7 @@ const configSchema = z.object({
   CORS_ORIGIN: z.string().trim().optional(),
   AUTH_RATE_LIMIT_MAX: z.coerce.number().int().min(10).default(500),
   RESET_TOKEN_TTL_MINUTES: z.coerce.number().positive().default(15),
+  FRONTEND_URL: z.string().trim().optional(),
   APP_BASE_URL: z.string().trim().optional(),
   SMTP_HOST: z.string().trim().optional(),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
@@ -36,6 +37,7 @@ function loadConfig(env = process.env) {
     CORS_ORIGIN: env.CORS_ORIGIN || undefined,
     AUTH_RATE_LIMIT_MAX: env.AUTH_RATE_LIMIT_MAX || undefined,
     RESET_TOKEN_TTL_MINUTES: env.RESET_TOKEN_TTL_MINUTES || undefined,
+    FRONTEND_URL: env.FRONTEND_URL || undefined,
     APP_BASE_URL: env.APP_BASE_URL || undefined,
     SMTP_HOST: env.SMTP_HOST || undefined,
     SMTP_PORT: env.SMTP_PORT || undefined,
@@ -52,6 +54,13 @@ function loadConfig(env = process.env) {
     throw new Error(`Invalid configuration: ${details}`);
   }
 
+  const frontendUrl = parsed.data.FRONTEND_URL || parsed.data.APP_BASE_URL || '';
+  const smtpPort = parsed.data.SMTP_PORT;
+  const smtpSecure =
+    parsed.data.SMTP_SECURE !== undefined
+      ? String(parsed.data.SMTP_SECURE).toLowerCase() === 'true'
+      : smtpPort === 465;
+
   return {
     databaseUrl: parsed.data.DATABASE_URL,
     jwtSecret: parsed.data.JWT_SECRET,
@@ -65,11 +74,12 @@ function loadConfig(env = process.env) {
     corsOrigin: parsed.data.CORS_ORIGIN || '',
     authRateLimitMax: parsed.data.AUTH_RATE_LIMIT_MAX,
     resetTokenTtlMinutes: parsed.data.RESET_TOKEN_TTL_MINUTES,
-    appBaseUrl: parsed.data.APP_BASE_URL || '',
+    frontendUrl,
+    appBaseUrl: frontendUrl,
     smtp: {
       host: parsed.data.SMTP_HOST || '',
-      port: parsed.data.SMTP_PORT,
-      secure: String(parsed.data.SMTP_SECURE || '').toLowerCase() === 'true',
+      port: smtpPort,
+      secure: smtpSecure,
       user: parsed.data.SMTP_USER || '',
       pass: parsed.data.SMTP_PASS || '',
       from: parsed.data.SMTP_FROM,

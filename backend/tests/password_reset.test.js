@@ -1,3 +1,4 @@
+const net = require('net');
 const request = require('supertest');
 const {
   createTestPool,
@@ -36,9 +37,12 @@ describe('Forgot Password and Reset Password Flow', () => {
     const sent = [];
     return {
       sent,
+      isConfigured() {
+        return true;
+      },
       async sendPasswordResetEmail(payload) {
         sent.push(payload);
-        return { delivered: true };
+        return { sent: true, configured: true };
       },
     };
   }
@@ -321,5 +325,103 @@ describe('Forgot Password and Reset Password Flow', () => {
     expect(captured[0].html).toContain('Alice &lt;Test&gt;');
     expect(captured[0].html).toContain('http://localhost:3000/reset-password.html?token=abc123');
     expect(captured[0].text).toContain('15 minutes');
+  });
+
+  test('unconfigured SMTP fails loudly with 503 SMTP_NOT_CONFIGURED for known and unknown emails without false success', async () => {
+    const { app } = buildTestApp(pool);
+    const signup = await signupUser(app, 9, 'nosmtp');
+
+    const knownRes = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: signup.user.email });
+    const unknownRes = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: 'nobody-here@example.com' });
+
+    expect(knownRes.status).toBe(503);
+    expect(unknownRes.status).toBe(503);
+    expect(knownRes.body.code).toBe('SMTP_NOT_CONFIGURED');
+    expect(unknownRes.body.code).toBe('SMTP_NOT_CONFIGURED');
+  });
+
+  test('real TCP SMTP transport sends FRONTEND_URL reset link and completes full reset flow', async () => {
+    const receivedMessages = [];
+    const smtpServer = net.createServer((socket) => {
+      let dataMode = false;
+      let buffer = '';
+      socket.write('220 localhost ESMTP SeatOnceTest\r\n');
+      socket.on('data', (chunk) => {
+        buffer += chunk.toString('utf8');
+        if (!dataMode) {
+          while (buffer.includes('\r\n')) {
+            const idx = buffer.indexOf('\r\n');
+            const line = buffer.slice(0, idx);
+            buffer = buffer.slice(idx + 2);
+            const upper = line.toUpperCase();
+            if (upper.startsWith('EHLO') || upper.startsWith('HELO')) {
+              socket.write('250-localhost\r\n250 OK\r\n');
+            } else if (upper.startsWith('MAIL FROM') || upper.startsWith('RCPT TO') || upper.startsWith('NOOP') || upper.startsWith('RSET')) {
+              socket.write('250 OK\r\n');
+            } else if (upper === 'DATA') {
+              dataMode = true;
+              socket.write('354 End data with <CR><LF>.<CR><LF>\r\n');
+              break;
+            } else if (upper === 'QUIT') {
+              socket.end('221 Bye\r\n');
+              return;
+            } else {
+              socket.write('250 OK\r\n');
+            }
+          }
+        }
+        if (dataMode && buffer.includes('\r\n.\r\n')) {
+          const endIdx = buffer.indexOf('\r\n.\r\n');
+          const rawMail = buffer.slice(0, endIdx);
+          buffer = buffer.slice(endIdx + 5);
+          receivedMessages.push(rawMail);
+          dataMode = false;
+          socket.write('250 2.0.0 Ok\r\n');
+        }
+      });
+    });
+
+    await new Promise((resolve) => smtpServer.listen(0, '127.0.0.1', resolve));
+    const { port } = smtpServer.address();
+
+    try {
+      const { app } = buildTestApp(pool, {
+        FRONTEND_URL: 'https://bookings.seatonce.example',
+        SMTP_HOST: '127.0.0.1',
+        SMTP_PORT: String(port),
+        SMTP_SECURE: 'false',
+        SMTP_FROM: 'SeatOnce <reset@seatonce.example>',
+      });
+
+      const signup = await signupUser(app, 10, 'tcpsmtp');
+      const forgotRes = await request(app)
+        .post('/api/auth/forgot-password')
+        .send({ email: signup.user.email });
+      expect(forgotRes.status).toBe(200);
+      expect(receivedMessages).toHaveLength(1);
+
+      const normalized = receivedMessages[0].replace(/=\r\n/g, '').replace(/=3D/g, '=');
+      const match = normalized.match(/https:\/\/bookings\.seatonce\.example\/reset-password\.html\?token=([a-f0-9]+)/i);
+      expect(match).toBeTruthy();
+      const rawToken = match[1];
+
+      const resetRes = await request(app)
+        .post('/api/auth/reset-password')
+        .send({
+          token: rawToken,
+          password: 'SmtpVerifiedPassword123',
+          confirmPassword: 'SmtpVerifiedPassword123',
+        });
+      expect(resetRes.status).toBe(200);
+
+      const loginRes = await loginUser(app, signup.user.email, 'SmtpVerifiedPassword123');
+      expect(loginRes.user.id).toBe(signup.user.id);
+    } finally {
+      await new Promise((resolve) => smtpServer.close(resolve));
+    }
   });
 });

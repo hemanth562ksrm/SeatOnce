@@ -31,8 +31,8 @@ describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar
     const forgotRes = await request(app)
       .post('/api/auth/forgot-password')
       .send({ email: user.user.email });
-    expect(forgotRes.status).toBe(200);
-    expect(forgotRes.body.message).toMatch(/If an account matches/i);
+    expect(forgotRes.status).toBe(503);
+    expect(forgotRes.body.code).toBe('SMTP_NOT_CONFIGURED');
 
     const patchRes = await request(app)
       .patch('/api/my/profile')

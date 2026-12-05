@@ -438,3 +438,61 @@ export function openBookingDetailModal(booking, user = null) {
   });
   document.body.appendChild(backdrop);
 }
+
+export function bindPasswordToggle(inputEl, toggleBtnEl) {
+  if (!inputEl || !toggleBtnEl) return;
+  toggleBtnEl.addEventListener('click', () => {
+    const show = inputEl.type === 'password';
+    inputEl.type = show ? 'text' : 'password';
+    toggleBtnEl.textContent = show ? 'Hide' : 'Show';
+    toggleBtnEl.setAttribute('aria-pressed', show ? 'true' : 'false');
+    toggleBtnEl.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  });
+}
+
+export function validateStrongPassword(password) {
+  if (typeof password !== 'string' || password.length < 8) {
+    return 'Password must be at least 8 characters.';
+  }
+  if (password.length > 128) {
+    return 'Password must be at most 128 characters.';
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return 'Password must include at least one letter and one number.';
+  }
+  return '';
+}
+
+export function setFieldError(inputEl, errEl, msg) {
+  if (!inputEl || !errEl) return;
+  if (!msg) {
+    inputEl.removeAttribute('aria-invalid');
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+    return;
+  }
+  inputEl.setAttribute('aria-invalid', 'true');
+  errEl.textContent = '';
+  errEl.appendChild(
+    svgIcon('M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', { size: 16 })
+  );
+  errEl.appendChild(document.createTextNode(` ${msg}`));
+  errEl.classList.remove('hidden');
+}
+
+export function setFormBanner(boxEl, msg, kind = 'alert') {
+  if (!boxEl) return;
+  if (!msg) {
+    boxEl.textContent = '';
+    boxEl.classList.add('hidden');
+    return;
+  }
+  boxEl.textContent = '';
+  const iconPath =
+    kind === 'success'
+      ? 'M20 6L9 17l-5-5'
+      : 'M12 8v4m0 4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z';
+  boxEl.appendChild(svgIcon(iconPath, { size: 16 }));
+  boxEl.appendChild(document.createTextNode(` ${msg}`));
+  boxEl.classList.remove('hidden');
+}

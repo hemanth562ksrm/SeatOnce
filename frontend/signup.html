@@ -27,16 +27,28 @@
         </div>
 
         <div class="field">
-          <label for="signup-email">Email</label>
+          <label for="signup-email">Email address</label>
           <input id="signup-email" class="input" type="email" required autocomplete="email" placeholder="you@example.com" />
           <div id="signup-email-error" class="field-error hidden"></div>
         </div>
 
         <div class="field">
           <label for="signup-password">Password</label>
-          <input id="signup-password" class="input" type="password" required minlength="8" autocomplete="new-password" />
-          <span class="field-hint">Use at least 8 characters.</span>
+          <div class="password-wrap">
+            <input id="signup-password" class="input" type="password" required minlength="8" autocomplete="new-password" />
+            <button id="toggle-signup-password" type="button" class="password-toggle" aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+          <span class="field-hint">At least 8 characters with letters and at least one number.</span>
           <div id="signup-password-error" class="field-error hidden"></div>
+        </div>
+
+        <div class="field">
+          <label for="signup-confirm">Confirm password</label>
+          <div class="password-wrap">
+            <input id="signup-confirm" class="input" type="password" required minlength="8" autocomplete="new-password" />
+            <button id="toggle-signup-confirm" type="button" class="password-toggle" aria-pressed="false" aria-label="Show password">Show</button>
+          </div>
+          <div id="signup-confirm-error" class="field-error hidden"></div>
         </div>
 
         <button id="signup-submit" type="submit" class="btn btn-primary">Sign up</button>
@@ -49,7 +61,7 @@
   </main>
 
   <footer class="site-footer">
-    <div class="container">SeatOnce</div>
+    <div class="container">SeatOnce — Concurrency-safe event booking platform</div>
   </footer>
 
   <script type="module" src="/js/signup.js"></script>

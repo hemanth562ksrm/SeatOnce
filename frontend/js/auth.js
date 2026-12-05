@@ -37,8 +37,28 @@ export function getRole() {
   return memoryUser?.role || 'USER';
 }
 
+function isTokenExpired(token) {
+  try {
+    const parts = String(token || '').split('.');
+    if (parts.length !== 3) return true;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const payload = JSON.parse(atob(base64));
+    if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
+      return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 export function isLoggedIn() {
-  return Boolean(memoryToken && memoryUser);
+  if (!memoryToken || !memoryUser) return false;
+  if (isTokenExpired(memoryToken)) {
+    clearSession();
+    return false;
+  }
+  return true;
 }
 
 export function isPlatformAdmin() {
@@ -77,6 +97,32 @@ export function clearSession() {
   sessionStorage.removeItem(USER_KEY);
   localStorage.removeItem(TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+}
+
+export async function verifyAndRestoreSession({ redirectIfAuthenticated = false } = {}) {
+  if (!isLoggedIn()) return null;
+  try {
+    const res = await fetch('/api/auth/me', {
+      headers: { Authorization: `Bearer ${memoryToken}` },
+    });
+    if (res.status === 401 || res.status === 403) {
+      clearSession();
+      return null;
+    }
+    if (!res.ok) return memoryUser;
+    const data = await res.json();
+    if (data && data.user) {
+      const useLocal = Boolean(localStorage.getItem(TOKEN_KEY));
+      setSession({ token: memoryToken, user: data.user, rememberMe: useLocal });
+      if (redirectIfAuthenticated) {
+        window.location.replace(getHomeForRole(data.user));
+      }
+      return data.user;
+    }
+    return memoryUser;
+  } catch {
+    return memoryUser;
+  }
 }
 
 export function requireAuth() {
@@ -469,6 +515,11 @@ export function renderAppShell({
         const res = await fetch('/api/notifications', {
           headers: { Authorization: `Bearer ${getToken()}` },
         });
+        if (res.status === 401) {
+          clearSession();
+          window.location.replace('/login.html');
+          return;
+        }
         if (!res.ok) return;
         const data = await res.json();
         const unread = data.unread_count || 0;

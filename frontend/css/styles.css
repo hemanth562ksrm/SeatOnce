@@ -856,6 +856,35 @@ textarea.input {
   border-color: var(--danger);
 }
 
+.password-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-wrap .input {
+  padding-right: 68px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  line-height: 1.2;
+}
+
+.password-toggle:hover {
+  background: var(--border);
+  color: var(--navy);
+}
+
 .field-error {
   font-size: 12.5px;
   color: var(--danger);

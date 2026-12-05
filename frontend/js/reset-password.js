@@ -1,6 +1,13 @@
 import { apiRequest } from './api.js';
 import { clearSession, renderNavbar } from './auth.js';
-import { setButtonLoading, showToast, svgIcon } from './ui.js';
+import {
+  bindPasswordToggle,
+  setButtonLoading,
+  setFieldError,
+  setFormBanner,
+  showToast,
+  validateStrongPassword,
+} from './ui.js';
 
 renderNavbar('login');
 
@@ -17,36 +24,11 @@ const passwordError = document.getElementById('reset-password-error');
 const confirmError = document.getElementById('reset-confirm-error');
 const submitBtn = document.getElementById('reset-submit');
 
+bindPasswordToggle(passwordInput, document.getElementById('toggle-reset-password'));
+bindPasswordToggle(confirmInput, document.getElementById('toggle-reset-confirm'));
+
 const params = new URLSearchParams(window.location.search);
 const token = (params.get('token') || '').trim();
-
-function setFieldError(input, errEl, msg) {
-  if (!msg) {
-    input.removeAttribute('aria-invalid');
-    errEl.textContent = '';
-    errEl.classList.add('hidden');
-    return;
-  }
-  input.setAttribute('aria-invalid', 'true');
-  errEl.textContent = '';
-  errEl.appendChild(
-    svgIcon('M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z', { size: 16 })
-  );
-  errEl.appendChild(document.createTextNode(msg));
-  errEl.classList.remove('hidden');
-}
-
-function setAlert(msg) {
-  if (!msg) {
-    alertBox.textContent = '';
-    alertBox.classList.add('hidden');
-    return;
-  }
-  alertBox.textContent = '';
-  alertBox.appendChild(svgIcon('M12 8v4m0 4h.01M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z', { size: 16 }));
-  alertBox.appendChild(document.createTextNode(` ${msg}`));
-  alertBox.classList.remove('hidden');
-}
 
 function showInvalidState(msg) {
   verifyingBox.classList.add('hidden');
@@ -72,26 +54,18 @@ async function validateTokenOnLoad() {
 
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
-  setAlert('');
+  setFormBanner(alertBox, '');
 
   const password = passwordInput.value;
   const confirmPassword = confirmInput.value;
 
-  const passwordValid = password.length >= 8 && password.length <= 128;
-  const confirmValid = password === confirmPassword && confirmPassword.length >= 8;
+  const passwordErrMsg = validateStrongPassword(password);
+  const confirmValid = password === confirmPassword && confirmPassword.length > 0;
 
-  setFieldError(
-    passwordInput,
-    passwordError,
-    passwordValid ? '' : 'Password must be between 8 and 128 characters.'
-  );
-  setFieldError(
-    confirmInput,
-    confirmError,
-    confirmValid ? '' : 'Passwords do not match.'
-  );
+  setFieldError(passwordInput, passwordError, passwordErrMsg);
+  setFieldError(confirmInput, confirmError, confirmValid ? '' : 'Passwords do not match.');
 
-  if (!passwordValid || !confirmValid) return;
+  if (passwordErrMsg || !confirmValid) return;
 
   setButtonLoading(submitBtn, true, 'Resetting password...');
   try {
@@ -102,14 +76,17 @@ form.addEventListener('submit', async (e) => {
     clearSession();
     form.classList.add('hidden');
     successMsg.textContent =
-      res.message || 'Your password has been reset successfully. Please log in with your new password.';
+      res.message || 'Your password has been reset successfully. Redirecting to login...';
     successBox.classList.remove('hidden');
-    showToast('Password updated. You can now log in.');
+    showToast('Password updated. Redirecting to login...');
+    setTimeout(() => {
+      window.location.replace('/login.html?reset=success');
+    }, 900);
   } catch (err) {
     if (err.status === 400 && /invalid|expired/i.test(err.message || '')) {
       showInvalidState(err.message);
     } else {
-      setAlert(err.message || 'Unable to reset password.');
+      setFormBanner(alertBox, err.message || 'Unable to reset password.');
     }
   } finally {
     setButtonLoading(submitBtn, false);
