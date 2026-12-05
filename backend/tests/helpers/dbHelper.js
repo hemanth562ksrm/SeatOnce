@@ -12,6 +12,9 @@ function getTestConfig(overrides = {}) {
     HOLD_TTL_SECONDS: process.env.HOLD_TTL_SECONDS || '120',
     MAX_PER_HOLD: process.env.MAX_PER_HOLD || '10',
     PG_POOL_MAX: process.env.PG_POOL_MAX || '30',
+    SMTP_HOST: '',
+    SMTP_USER: '',
+    SMTP_PASS: '',
     ...overrides,
   });
 }
