@@ -176,9 +176,13 @@ function createAdminRouter(pool, config = { bcryptRounds: 10 }) {
     requireRole(...STAFF_ROLES),
     async (req, res, next) => {
       try {
-        const q = typeof req.query.q === 'string' ? req.query.q : null;
+        const q = typeof req.query.q === 'string' && req.query.q.trim() ? req.query.q.trim() : null;
+        const email =
+          typeof req.query.email === 'string' && req.query.email.trim()
+            ? req.query.email.trim()
+            : null;
         const role = ALL_ROLES.includes(req.query.role) ? req.query.role : null;
-        const data = await listPlatformUsersWithStats(pool, { q, role });
+        const data = await listPlatformUsersWithStats(pool, { q, email, role });
         return res.status(200).json(data);
       } catch (err) {
         return next(err);

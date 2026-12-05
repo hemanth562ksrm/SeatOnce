@@ -125,6 +125,19 @@ export async function verifyAndRestoreSession({ redirectIfAuthenticated = false 
   }
 }
 
+export async function syncSessionRoleFromServer() {
+  if (!isLoggedIn()) return;
+  const previousRole = getRole();
+  const updated = await verifyAndRestoreSession({ redirectIfAuthenticated: false });
+  if (!updated) {
+    window.location.replace('/login.html');
+    return;
+  }
+  if (updated.role !== previousRole) {
+    window.location.replace(getHomeForRole(updated));
+  }
+}
+
 export function requireAuth() {
   if (!isLoggedIn()) {
     window.location.replace('/login.html');
@@ -336,6 +349,7 @@ export function renderAppShell({
   onSearch = null,
   onAdminSection = null,
 }) {
+  syncSessionRoleFromServer();
   const sidebarEl = document.getElementById('app-sidebar');
   const topbarEl = document.getElementById('app-topbar');
   const backdropEl = document.getElementById('sidebar-backdrop');

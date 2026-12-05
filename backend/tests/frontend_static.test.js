@@ -49,6 +49,11 @@ describe('Static frontend delivery', () => {
       expect(res.text).toContain(expectedText);
     }
 
+    const signupRes = await request(app).get('/signup.html');
+    expect(signupRes.status).toBe(200);
+    expect(signupRes.text).not.toMatch(/name=["']?role["']?/i);
+    expect(signupRes.text).not.toMatch(/<select[^>]*role/i);
+
     // Browser navigation to /events with Accept: text/html serves events.html
     const browserEvents = await request(app).get('/events').set('Accept', 'text/html');
     expect(browserEvents.status).toBe(200);

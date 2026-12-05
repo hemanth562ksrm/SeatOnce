@@ -1026,7 +1026,7 @@ async function updateSeatCategoriesForOrganiser(
 /**
  * Lists all platform users (excluding password hashes) plus aggregate platform stats.
  */
-async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) {
+async function listPlatformUsersWithStats(pool, { q = null, email = null, role = null } = {}) {
   const params = [];
   const conditions = [];
   let idx = 1;
@@ -1036,11 +1036,24 @@ async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) 
     conditions.push(`(u.name ILIKE $${idx} OR u.email ILIKE $${idx})`);
     idx++;
   }
+  let exactEmailParamIdx = null;
+  if (email) {
+    const cleaned = email.trim().toLowerCase();
+    params.push(`%${cleaned}%`);
+    conditions.push(`u.email ILIKE $${idx}`);
+    idx++;
+    params.push(cleaned);
+    exactEmailParamIdx = idx;
+    idx++;
+  }
   if (role) {
     params.push(role);
     conditions.push(`u.role = $${idx++}`);
   }
   const whereSql = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+  const orderSql = exactEmailParamIdx
+    ? `ORDER BY (LOWER(u.email) = $${exactEmailParamIdx}) DESC, u.created_at DESC, u.email ASC`
+    : 'ORDER BY u.created_at DESC, u.email ASC';
 
   const [usersRes, userStatsRes, eventStatsRes, capRes] = await Promise.all([
     pool.query(
@@ -1060,7 +1073,7 @@ async function listPlatformUsersWithStats(pool, { q = null, role = null } = {}) 
        LEFT JOIN reservations r ON r.user_id = u.id
        ${whereSql}
        GROUP BY u.id, t.now_ts
-       ORDER BY u.created_at DESC, u.email ASC`,
+       ${orderSql}`,
       params
     ),
     pool.query(
@@ -1153,71 +1166,74 @@ async function createPlatformUser(pool, { actor, email, password, name, role, bc
  * - ADMIN: can ONLY update customer (role='USER') name/is_active; NEVER SUPER_ADMIN/ADMIN/role changes.
  */
 async function updatePlatformUser(pool, { actor, targetUserId, name, role, is_active }) {
-  const existingRes = await pool.query(
-    'SELECT id, email, name, role, is_active, created_at FROM users WHERE id = $1',
-    [targetUserId]
-  );
-  if (existingRes.rows.length === 0) {
-    throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
-  }
-  const target = existingRes.rows[0];
-
-  if (actor.role !== 'SUPER_ADMIN') {
-    if (actor.role !== 'ADMIN') {
-      throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions to modify accounts');
+  return withTransaction(pool, async (client) => {
+    const existingRes = await client.query(
+      'SELECT id, email, name, role, is_active, created_at FROM users WHERE id = $1 FOR UPDATE',
+      [targetUserId]
+    );
+    if (existingRes.rows.length === 0) {
+      throw new AppError(404, 'USER_NOT_FOUND', 'User not found');
     }
-    if (role !== undefined) {
-      throw new AppError(403, 'FORBIDDEN', 'Only SUPER_ADMIN can assign or revoke roles');
+    const target = existingRes.rows[0];
+
+    if (actor.role !== 'SUPER_ADMIN') {
+      if (actor.role !== 'ADMIN') {
+        throw new AppError(403, 'FORBIDDEN', 'Insufficient permissions to modify accounts');
+      }
+      if (role !== undefined) {
+        throw new AppError(403, 'FORBIDDEN', 'Only SUPER_ADMIN can assign or revoke roles');
+      }
+      if (target.role !== 'USER') {
+        throw new AppError(
+          403,
+          'FORBIDDEN',
+          'ADMIN cannot modify SUPER_ADMIN, ADMIN, or staff accounts'
+        );
+      }
     }
-    if (target.role !== 'USER') {
-      throw new AppError(
-        403,
-        'FORBIDDEN',
-        'ADMIN cannot modify SUPER_ADMIN, ADMIN, or staff accounts'
-      );
+
+    if (target.id === actor.id && role !== undefined) {
+      throw new AppError(403, 'FORBIDDEN', 'You cannot change your own role');
     }
-  }
+    if (target.id === actor.id && is_active === false) {
+      throw new AppError(400, 'INVALID_OPERATION', 'You cannot deactivate your own account');
+    }
 
-  if (target.id === actor.id && is_active === false) {
-    throw new AppError(400, 'INVALID_OPERATION', 'You cannot deactivate your own account');
-  }
-  if (target.id === actor.id && role !== undefined && role !== 'SUPER_ADMIN') {
-    throw new AppError(400, 'INVALID_OPERATION', 'You cannot demote your own SUPER_ADMIN account');
-  }
+    const nextName = name !== undefined ? name : target.name;
+    const nextRole = role !== undefined ? role : target.role;
+    const nextActive = is_active !== undefined ? is_active : target.is_active;
 
-  const nextName = name !== undefined ? name : target.name;
-  const nextRole = role !== undefined ? role : target.role;
-  const nextActive = is_active !== undefined ? is_active : target.is_active;
+    const updated = await client.query(
+      `UPDATE users
+       SET name = $1, role = $2, is_active = $3, updated_at = clock_timestamp()
+       WHERE id = $4
+       RETURNING id, email, name, role, is_active, created_at, updated_at`,
+      [nextName, nextRole, nextActive, targetUserId]
+    );
 
-  const updated = await pool.query(
-    `UPDATE users
-     SET name = $1, role = $2, is_active = $3, updated_at = clock_timestamp()
-     WHERE id = $4
-     RETURNING id, email, name, role, is_active, created_at, updated_at`,
-    [nextName, nextRole, nextActive, targetUserId]
-  );
+    const action =
+      nextRole !== target.role
+        ? 'ROLE_CHANGED'
+        : nextActive !== target.is_active
+          ? 'USER_STATUS_CHANGED'
+          : 'USER_UPDATED';
 
-  const action =
-    nextRole !== target.role
-      ? 'ROLE_CHANGED'
-      : nextActive !== target.is_active
-        ? 'USER_STATUS_CHANGED'
-        : 'USER_UPDATED';
+    await recordAuditLog(client, {
+      actor,
+      action,
+      targetType: 'user',
+      targetId: targetUserId,
+      details: {
+        target_email: target.email,
+        previous_role: target.role,
+        next_role: nextRole,
+        previous_active: target.is_active,
+        next_active: nextActive,
+      },
+    });
 
-  await recordAuditLog(pool, {
-    actor,
-    action,
-    targetType: 'user',
-    targetId: targetUserId,
-    details: {
-      previous_role: target.role,
-      next_role: nextRole,
-      previous_active: target.is_active,
-      next_active: nextActive,
-    },
+    return updated.rows[0];
   });
-
-  return updated.rows[0];
 }
 
 async function getPlatformSettings(pool) {

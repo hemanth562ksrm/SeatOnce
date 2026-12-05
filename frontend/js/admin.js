@@ -989,12 +989,21 @@ async function renderSeatManagement() {
 }
 
 /* ==================== 6. USERS, ROLES & CUSTOMERS ==================== */
+let userLookupEmail = '';
+let userLookupRole = '';
+
 async function renderCustomers() {
   renderSkeletonGrid(stageEl, 2);
-  const params = globalSearchQuery ? `?q=${encodeURIComponent(globalSearchQuery)}` : '';
+  const userQuery = new URLSearchParams();
+  if (globalSearchQuery) userQuery.set('q', globalSearchQuery);
+  if (userLookupEmail) userQuery.set('email', userLookupEmail);
+  if (userLookupRole) userQuery.set('role', userLookupRole);
+  const userQueryStr = userQuery.toString() ? `?${userQuery.toString()}` : '';
+  const custQueryStr = globalSearchQuery ? `?q=${encodeURIComponent(globalSearchQuery)}` : '';
+
   const [usersData, custData] = await Promise.all([
-    apiRequest(`/api/admin/users${params}`),
-    apiRequest(`/api/admin/customers${params}`),
+    apiRequest(`/api/admin/users${userQueryStr}`),
+    apiRequest(`/api/admin/customers${custQueryStr}`),
   ]);
   const usersList = usersData.users || [];
   const ps = usersData.platform_stats || {};
@@ -1059,6 +1068,48 @@ async function renderCustomers() {
     ]);
   }
 
+  const emailSearchInput = el('input', {
+    id: 'user-lookup-email',
+    className: 'input',
+    type: 'search',
+    value: userLookupEmail,
+    placeholder: 'Find registered user by email (e.g. user@example.com)...',
+  });
+  const roleFilterSel = el(
+    'select',
+    { id: 'user-lookup-role', className: 'input', style: 'max-width: 190px;' },
+    [
+      el('option', { value: '', text: 'All Roles', selected: userLookupRole === '' }),
+      ...ALL_ROLES.map((r) => el('option', { value: r, text: r, selected: r === userLookupRole })),
+    ]
+  );
+  const findBtn = el('button', { type: 'submit', className: 'btn btn-primary btn-sm', text: 'Find User' });
+  const resetFilterBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-ghost btn-sm',
+    text: 'Clear',
+    onClick: async () => {
+      userLookupEmail = '';
+      userLookupRole = '';
+      await renderCustomers();
+    },
+  });
+
+  const lookupForm = el(
+    'form',
+    {
+      className: 'filter-controls',
+      style: 'display: flex; gap: 10px; flex-wrap: wrap; align-items: center;',
+    },
+    [emailSearchInput, roleFilterSel, findBtn, resetFilterBtn]
+  );
+  lookupForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    userLookupEmail = emailSearchInput.value.trim();
+    userLookupRole = roleFilterSel.value;
+    await renderCustomers();
+  });
+
   const usersTbody = el('tbody');
   for (const u of usersList) {
     const canToggleActive =
@@ -1071,22 +1122,37 @@ async function renderCustomers() {
         { className: 'input', style: 'min-height: 32px; padding: 4px 8px; width: auto;' },
         ALL_ROLES.map((r) => el('option', { value: r, text: r, selected: r === u.role }))
       );
-      roleSel.addEventListener('change', async () => {
-        try {
-          await apiRequest(`/api/admin/users/${encodeURIComponent(u.id)}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ role: roleSel.value }),
-          });
-          showToast(`Updated role for ${u.email} to ${roleSel.value}.`, 'success');
-          await renderCustomers();
-        } catch (err) {
-          showToast(err.message, 'error');
-          roleSel.value = u.role;
-        }
+      const applyRoleBtn = el('button', {
+        type: 'button',
+        className: 'btn btn-primary btn-sm',
+        text: 'Assign Role',
+        onClick: async () => {
+          setButtonLoading(applyRoleBtn, true, 'Saving...');
+          try {
+            await apiRequest(`/api/admin/users/${encodeURIComponent(u.id)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ role: roleSel.value }),
+            });
+            showToast(`Assigned ${roleSel.value} to ${u.email}.`, 'success');
+            await renderCustomers();
+          } catch (err) {
+            showToast(err.message, 'error');
+            roleSel.value = u.role;
+            setButtonLoading(applyRoleBtn, false);
+          }
+        },
       });
-      roleCell = el('td', {}, roleSel);
+      roleCell = el(
+        'td',
+        {},
+        el('div', { style: 'display: flex; align-items: center; gap: 6px; flex-wrap: wrap;' }, [
+          roleSel,
+          applyRoleBtn,
+        ])
+      );
     } else {
-      roleCell = el('td', {}, el('span', { className: u.role === 'USER' ? 'badge badge-muted' : 'badge badge-orange', text: u.role }));
+      const selfNote = u.id === meId ? ' (You)' : '';
+      roleCell = el('td', {}, el('span', { className: u.role === 'USER' ? 'badge badge-muted' : 'badge badge-orange', text: `${u.role}${selfNote}` }));
     }
 
     const activeBadge = el('span', {
@@ -1128,23 +1194,31 @@ async function renderCustomers() {
   }
 
   const usersSection = el('section', { className: 'card stack-md', style: 'margin-bottom: 18px;' }, [
-    el('h2', { className: 'card-title', text: `Platform Users (${usersList.length})` }),
-    el(
-      'div',
-      { className: 'data-table-wrap' },
-      el('table', { className: 'data-table' }, [
-        el('thead', {}, el('tr', {}, [
-          el('th', { text: 'Name' }),
-          el('th', { text: 'Email' }),
-          el('th', { text: 'Role' }),
-          el('th', { text: 'Status' }),
-          el('th', { text: 'Confirmed / Total' }),
-          el('th', { text: 'Joined' }),
-          el('th', { text: 'Actions' }),
-        ])),
-        usersTbody,
-      ])
-    ),
+    el('div', { style: 'display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;' }, [
+      el('h2', {
+        className: 'card-title',
+        text: isSuper ? `Find Users & Assign Roles (${usersList.length})` : `Platform Users (${usersList.length})`,
+      }),
+    ]),
+    lookupForm,
+    usersList.length === 0
+      ? el('p', { className: 'small muted', text: 'No matching registered users found.' })
+      : el(
+          'div',
+          { className: 'data-table-wrap' },
+          el('table', { className: 'data-table' }, [
+            el('thead', {}, el('tr', {}, [
+              el('th', { text: 'Name' }),
+              el('th', { text: 'Email' }),
+              el('th', { text: 'Role' }),
+              el('th', { text: 'Status' }),
+              el('th', { text: 'Confirmed / Total' }),
+              el('th', { text: 'Joined' }),
+              el('th', { text: 'Actions' }),
+            ])),
+            usersTbody,
+          ])
+        ),
   ]);
 
   const tbody = el('tbody');

@@ -510,4 +510,110 @@ describe('Five-role RBAC (SUPER_ADMIN, ADMIN, ORGANIZER, SUPPORT_STAFF, USER)', 
       .set('Authorization', `Bearer ${admin.token}`);
     expect(delOk.status).toBe(200);
   });
+
+  test('Role assignment end-to-end: SUPER_ADMIN lookup by email, all 5 roles, self-protection, DB auth sync, audit logs, and RBAC rejections', async () => {
+    const superAdmin = await signupWithRole(app, pool, 'SUPER_ADMIN', 10, 'saassign');
+    const admin = await signupAdmin(app, pool, 10, 'admassign');
+    const organizer = await signupWithRole(app, pool, 'ORGANIZER', 10, 'orgassign');
+    const support = await signupWithRole(app, pool, 'SUPPORT_STAFF', 10, 'supassign');
+
+    // 1. Public signup creates USER automatically
+    const targetEmail = 'promote-target@example.com';
+    const targetSignup = await request(app).post('/api/auth/signup').send({
+      email: targetEmail,
+      password: 'Password123',
+      confirmPassword: 'Password123',
+      name: 'Promote Target',
+      role: 'SUPER_ADMIN',
+    });
+    expect(targetSignup.status).toBe(201);
+    expect(targetSignup.body.user.role).toBe('USER');
+    const targetId = targetSignup.body.user.id;
+
+    // 2. SUPER_ADMIN finds registered user by email
+    const findRes = await request(app)
+      .get('/api/admin/users')
+      .query({ email: targetEmail })
+      .set('Authorization', `Bearer ${superAdmin.token}`);
+    expect(findRes.status).toBe(200);
+    expect(findRes.body.users).toHaveLength(1);
+    expect(findRes.body.users[0].email).toBe(targetEmail);
+    expect(findRes.body.users[0].id).toBe(targetId);
+
+    // 3. SUPER_ADMIN assigns every role and PostgreSQL + /api/auth/me + next login reflect the change
+    for (const nextRole of ['ORGANIZER', 'SUPPORT_STAFF', 'ADMIN', 'SUPER_ADMIN', 'USER']) {
+      const patchRes = await request(app)
+        .patch(`/api/admin/users/${targetId}`)
+        .set('Authorization', `Bearer ${superAdmin.token}`)
+        .send({ role: nextRole });
+      expect(patchRes.status).toBe(200);
+      expect(patchRes.body.user.role).toBe(nextRole);
+
+      // Existing token immediately reads updated role from PostgreSQL
+      const meRes = await request(app)
+        .get('/api/auth/me')
+        .set('Authorization', `Bearer ${targetSignup.body.token}`);
+      expect(meRes.status).toBe(200);
+      expect(meRes.body.user.role).toBe(nextRole);
+
+      // Next login returns new role in response & fresh JWT
+      const loginRes = await request(app).post('/api/auth/login').send({
+        email: targetEmail,
+        password: 'Password123',
+      });
+      expect(loginRes.status).toBe(200);
+      expect(loginRes.body.user.role).toBe(nextRole);
+      const decoded = jwt.verify(loginRes.body.token, config.jwtSecret);
+      expect(decoded.role).toBe(nextRole);
+    }
+
+    // 4. ADMIN cannot assign SUPER_ADMIN, change any role, or modify SUPER_ADMIN accounts
+    const adminAssignSuper = await request(app)
+      .patch(`/api/admin/users/${targetId}`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ role: 'SUPER_ADMIN' });
+    expect(adminAssignSuper.status).toBe(403);
+
+    const adminAssignOrg = await request(app)
+      .patch(`/api/admin/users/${targetId}`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ role: 'ORGANIZER' });
+    expect(adminAssignOrg.status).toBe(403);
+
+    const adminEditSuper = await request(app)
+      .patch(`/api/admin/users/${superAdmin.user.id}`)
+      .set('Authorization', `Bearer ${admin.token}`)
+      .send({ name: 'Should Fail' });
+    expect(adminEditSuper.status).toBe(403);
+
+    // 5. ORGANIZER, SUPPORT_STAFF, and USER cannot assign roles
+    for (const actor of [organizer, support, targetSignup.body]) {
+      const r = await request(app)
+        .patch(`/api/admin/users/${targetId}`)
+        .set('Authorization', `Bearer ${actor.token}`)
+        .send({ role: 'ADMIN' });
+      expect(r.status).toBe(403);
+    }
+
+    // 6. Self role changes are forbidden for every role (including SUPER_ADMIN)
+    for (const actor of [superAdmin, admin, organizer, support, targetSignup.body]) {
+      const selfRes = await request(app)
+        .patch(`/api/admin/users/${actor.user.id}`)
+        .set('Authorization', `Bearer ${actor.token}`)
+        .send({ role: 'SUPER_ADMIN' });
+      expect(selfRes.status).toBe(403);
+    }
+
+    // 7. Audit logs record every role change with previous/next roles and target_email
+    const auditRes = await request(app)
+      .get('/api/admin/audit-logs')
+      .query({ action: 'ROLE_CHANGED', limit: 20 })
+      .set('Authorization', `Bearer ${superAdmin.token}`);
+    expect(auditRes.status).toBe(200);
+    const transitions = auditRes.body.logs.map((l) => l.details.next_role);
+    expect(transitions).toEqual(
+      expect.arrayContaining(['ORGANIZER', 'SUPPORT_STAFF', 'ADMIN', 'SUPER_ADMIN', 'USER'])
+    );
+    expect(auditRes.body.logs[0].details.target_email).toBe(targetEmail);
+  });
 });
