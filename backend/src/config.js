@@ -22,6 +22,8 @@ const configSchema = z.object({
   SMTP_USER: z.string().trim().optional(),
   SMTP_PASS: z.string().optional(),
   SMTP_FROM: z.string().trim().default('SeatOnce <no-reply@seatonce.local>'),
+  RESEND_API_KEY: z.string().trim().optional(),
+  BREVO_API_KEY: z.string().trim().optional(),
 });
 
 function loadConfig(env = process.env) {
@@ -46,6 +48,8 @@ function loadConfig(env = process.env) {
     SMTP_USER: env.SMTP_USER || undefined,
     SMTP_PASS: env.SMTP_PASS || undefined,
     SMTP_FROM: env.SMTP_FROM || undefined,
+    RESEND_API_KEY: env.RESEND_API_KEY || undefined,
+    BREVO_API_KEY: env.BREVO_API_KEY || undefined,
   });
 
   if (!parsed.success) {
@@ -91,6 +95,8 @@ function loadConfig(env = process.env) {
       pass: parsed.data.SMTP_PASS || '',
       from: parsed.data.SMTP_FROM,
     },
+    resendApiKey: parsed.data.RESEND_API_KEY || '',
+    brevoApiKey: parsed.data.BREVO_API_KEY || '',
   };
 }
 

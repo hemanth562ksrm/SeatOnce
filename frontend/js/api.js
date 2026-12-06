@@ -66,7 +66,26 @@ export async function apiRequest(path, options = {}) {
     headers.Authorization = `Bearer ${token}`;
   }
 
-  const res = await fetch(path, { ...options, headers });
+  const controller = options.signal ? null : new AbortController();
+  const timeoutId = controller
+    ? setTimeout(() => controller.abort(), options.timeoutMs || 25000)
+    : null;
+
+  let res;
+  try {
+    res = await fetch(path, {
+      ...options,
+      headers,
+      signal: options.signal || controller.signal,
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') {
+      throw new ApiError(408, 'Request timed out. Please try again.', null);
+    }
+    throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
   const data = await res.json().catch(() => ({}));
 
   if (res.status === 401) {

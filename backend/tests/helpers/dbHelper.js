@@ -15,6 +15,8 @@ function getTestConfig(overrides = {}) {
     SMTP_HOST: '',
     SMTP_USER: '',
     SMTP_PASS: '',
+    RESEND_API_KEY: '',
+    BREVO_API_KEY: '',
     ...overrides,
   });
 }

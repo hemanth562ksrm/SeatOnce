@@ -14,10 +14,21 @@ function isLocalRelayHost(host) {
   return h === 'localhost' || h === '127.0.0.1' || h === '::1';
 }
 
-function createEmailService(config, customTransport = null) {
-  let transport = customTransport;
+function parseFromAddress(fromRaw) {
+  const raw = String(fromRaw || 'SeatOnce <no-reply@seatonce.local>').trim();
+  const match = /^(.*?)\s*<([^>]+)>$/.exec(raw);
+  if (match) {
+    return { name: match[1].replace(/^["']|["']$/g, '').trim() || 'SeatOnce', email: match[2].trim() };
+  }
+  return { name: 'SeatOnce', email: raw };
+}
 
-  if (!transport && config.smtp && config.smtp.host) {
+function createEmailService(config, customTransport = null, fetchImpl = globalThis.fetch) {
+  let transport = customTransport;
+  const resendApiKey = String(config.resendApiKey || '').trim();
+  const brevoApiKey = String(config.brevoApiKey || '').trim();
+
+  if (!transport && !resendApiKey && !brevoApiKey && config.smtp && config.smtp.host) {
     const hasAuth = Boolean(config.smtp.user && config.smtp.pass);
     if (hasAuth || isLocalRelayHost(config.smtp.host)) {
       transport = nodemailer.createTransport({
@@ -25,6 +36,9 @@ function createEmailService(config, customTransport = null) {
         port: config.smtp.port || 587,
         secure: Boolean(config.smtp.secure),
         auth: hasAuth ? { user: config.smtp.user, pass: config.smtp.pass } : undefined,
+        connectionTimeout: 8000,
+        greetingTimeout: 8000,
+        socketTimeout: 10000,
       });
     } else if (process.env.NODE_ENV !== 'test') {
       console.warn(
@@ -34,16 +48,59 @@ function createEmailService(config, customTransport = null) {
   }
 
   function isConfigured() {
-    return Boolean(transport);
+    return Boolean(transport || resendApiKey || brevoApiKey);
+  }
+
+  async function sendViaResend({ from, to, subject, text, html }) {
+    const res = await fetchImpl('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${resendApiKey}`,
+      },
+      body: JSON.stringify({ from, to: [to], subject, text, html }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body.message || `Resend HTTP ${res.status}`);
+    }
+    return { sent: true, configured: true, provider: 'resend', messageId: body.id || null };
+  }
+
+  async function sendViaBrevo({ from, to, name, subject, text, html }) {
+    const sender = parseFromAddress(from);
+    const res = await fetchImpl('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'api-key': brevoApiKey,
+      },
+      body: JSON.stringify({
+        sender,
+        to: [{ email: to, name: name || to }],
+        subject,
+        textContent: text,
+        htmlContent: html,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(body.message || `Brevo HTTP ${res.status}`);
+    }
+    return { sent: true, configured: true, provider: 'brevo', messageId: body.messageId || null };
   }
 
   async function sendPasswordResetEmail({ to, name, resetUrl, ttlMinutes }) {
-    if (!transport) {
+    if (!isConfigured()) {
       return { sent: false, configured: false };
     }
 
     const safeName = escapeHtml(name || 'SeatOnce user');
     const safeUrl = escapeHtml(resetUrl);
+    const from = config.smtp?.from || 'SeatOnce <no-reply@seatonce.local>';
+    const subject = 'Reset your SeatOnce password';
 
     const text = [
       `Hi ${name || 'SeatOnce user'},`,
@@ -72,23 +129,32 @@ function createEmailService(config, customTransport = null) {
     `;
 
     try {
-      const info = await transport.sendMail({
-        from: config.smtp?.from || 'SeatOnce <no-reply@seatonce.local>',
-        to,
-        subject: 'Reset your SeatOnce password',
-        text,
-        html,
-      });
-      return { sent: true, configured: true, messageId: info?.messageId || null };
+      if (!customTransport && resendApiKey) {
+        return await sendViaResend({ from, to, subject, text, html });
+      }
+      if (!customTransport && brevoApiKey) {
+        return await sendViaBrevo({ from, to, name, subject, text, html });
+      }
+      const info = await transport.sendMail({ from, to, subject, text, html });
+      return { sent: true, configured: true, provider: 'smtp', messageId: info?.messageId || null };
     } catch (err) {
-      console.error('[MAILER] SMTP delivery failed:', err && err.message ? err.message : err);
+      const msg = err && err.message ? err.message : String(err);
+      const isTimeoutOrBlocked = /timeout|ETIMEDOUT|ECONNREFUSED|ENETUNREACH|EHOSTUNREACH/i.test(msg);
+      console.error('[MAILER] Email delivery failed:', msg);
+      if (isTimeoutOrBlocked) {
+        console.error(
+          '[MAILER] Hint: Render Free web services block outbound SMTP ports 25/465/587. Set RESEND_API_KEY or BREVO_API_KEY for HTTPS (port 443) delivery.'
+        );
+      }
       const isProd = process.env.NODE_ENV === 'production';
       throw new AppError(
         502,
         'EMAIL_DELIVERY_FAILED',
-        isProd
-          ? 'Unable to send password reset email at this time. Please try again later.'
-          : `Failed to send password reset email via SMTP (${err.message || 'unknown SMTP error'}). Check SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and SMTP_FROM.`
+        isTimeoutOrBlocked
+          ? 'Email server connection timed out (outbound SMTP ports 25/465/587 are blocked on Render Free tier; configure RESEND_API_KEY or BREVO_API_KEY for HTTPS email delivery).'
+          : isProd
+            ? 'Unable to send password reset email at this time. Please check email provider settings.'
+            : `Failed to send password reset email (${msg}).`
       );
     }
   }

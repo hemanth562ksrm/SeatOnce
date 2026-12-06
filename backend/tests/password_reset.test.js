@@ -440,4 +440,71 @@ describe('Forgot Password and Reset Password Flow', () => {
       await new Promise((resolve) => smtpServer.close(resolve));
     }
   });
+
+  test('emailService supports HTTPS delivery via Resend and Brevo when configured', async () => {
+    const requests = [];
+    const mockFetch = async (url, init) => {
+      requests.push({ url, init, body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        status: 200,
+        async json() {
+          return { id: 'email-123', messageId: 'brevo-123' };
+        },
+      };
+    };
+
+    const resendSvc = createEmailService(
+      { resendApiKey: 're_test_123', smtp: { from: 'SeatOnce <reset@seatonce.example>' } },
+      null,
+      mockFetch
+    );
+    expect(resendSvc.isConfigured()).toBe(true);
+    const rRes = await resendSvc.sendPasswordResetEmail({
+      to: 'alice@example.com',
+      name: 'Alice',
+      resetUrl: 'https://seatonce.onrender.com/reset-password.html?token=tok123',
+      ttlMinutes: 15,
+    });
+    expect(rRes.sent).toBe(true);
+    expect(rRes.provider).toBe('resend');
+    expect(requests[0].url).toBe('https://api.resend.com/emails');
+    expect(requests[0].init.headers.Authorization).toBe('Bearer re_test_123');
+    expect(requests[0].body.html).toContain('https://seatonce.onrender.com/reset-password.html?token=tok123');
+
+    const brevoSvc = createEmailService(
+      { brevoApiKey: 'xkeysib-test-456', smtp: { from: 'SeatOnce <reset@seatonce.example>' } },
+      null,
+      mockFetch
+    );
+    expect(brevoSvc.isConfigured()).toBe(true);
+    const bRes = await brevoSvc.sendPasswordResetEmail({
+      to: 'bob@example.com',
+      name: 'Bob',
+      resetUrl: 'https://seatonce.onrender.com/reset-password.html?token=tok456',
+      ttlMinutes: 15,
+    });
+    expect(bRes.sent).toBe(true);
+    expect(bRes.provider).toBe('brevo');
+    expect(requests[1].url).toBe('https://api.brevo.com/v3/smtp/email');
+    expect(requests[1].init.headers['api-key']).toBe('xkeysib-test-456');
+    expect(requests[1].body.sender.email).toBe('reset@seatonce.example');
+  });
+
+  test('emailService fails cleanly with 502 EMAIL_DELIVERY_FAILED when SMTP times out or refuses connection', async () => {
+    const failingTransport = {
+      async sendMail() {
+        throw new Error('Connection timeout ETIMEDOUT');
+      },
+    };
+    const { app } = buildTestApp(pool, {}, createEmailService({}, failingTransport));
+    const signup = await signupUser(app, 12, 'timeoutsmtp');
+
+    const res = await request(app)
+      .post('/api/auth/forgot-password')
+      .send({ email: signup.user.email });
+    expect(res.status).toBe(502);
+    expect(res.body.code).toBe('EMAIL_DELIVERY_FAILED');
+    expect(res.body.error).toMatch(/RESEND_API_KEY|BREVO_API_KEY/i);
+  });
 });
