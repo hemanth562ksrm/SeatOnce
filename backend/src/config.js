@@ -1,4 +1,5 @@
 const { z } = require('zod');
+const { isLocalDatabaseUrl } = require('./db');
 
 const configSchema = z.object({
   DATABASE_URL: z.string().trim().min(1, 'DATABASE_URL is required'),
@@ -52,6 +53,12 @@ function loadConfig(env = process.env) {
       .map((i) => `${i.path.join('.')}: ${i.message}`)
       .join('; ');
     throw new Error(`Invalid configuration: ${details}`);
+  }
+
+  if (env.NODE_ENV === 'production' && isLocalDatabaseUrl(parsed.data.DATABASE_URL)) {
+    throw new Error(
+      'Invalid configuration: Production DATABASE_URL cannot point to localhost or 127.0.0.1'
+    );
   }
 
   const frontendUrl = parsed.data.FRONTEND_URL || parsed.data.APP_BASE_URL || '';

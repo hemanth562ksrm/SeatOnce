@@ -9,6 +9,7 @@
   "scripts": {
     "build": "npm --prefix backend ci --omit=dev",
     "start": "npm --prefix backend start",
+    "db:check": "npm --prefix backend run db:check",
     "migrate": "npm --prefix backend run migrate",
     "test": "npm --prefix backend test",
     "verify": "npm --prefix backend run verify",

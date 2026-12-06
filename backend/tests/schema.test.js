@@ -1,3 +1,4 @@
+const { createPool } = require('../src/db');
 const { createTestPool, resetDb } = require('./helpers/dbHelper');
 const { migrate } = require('../src/migrate');
 
@@ -116,5 +117,63 @@ describe('Schema and migrations', () => {
         [eventId, userId]
       )
     ).rejects.toThrow();
+  });
+
+  test('fresh empty PostgreSQL database runs all 001..007 migrations cleanly and idempotently', async () => {
+    const adminUrl = new URL(process.env.TEST_DATABASE_URL);
+    const freshDbName = `seatonce_fresh_${Date.now()}`;
+    const adminTargetUrl = new URL(adminUrl.toString());
+    adminTargetUrl.pathname = '/postgres';
+
+    const maintenancePool = createPool(adminTargetUrl.toString(), 2);
+    let freshPool = null;
+    try {
+      await maintenancePool.query(`CREATE DATABASE ${freshDbName}`);
+      const freshUrl = new URL(adminUrl.toString());
+      freshUrl.pathname = `/${freshDbName}`;
+      freshPool = createPool(freshUrl.toString(), 5);
+
+      await migrate(freshPool);
+      await migrate(freshPool);
+
+      const migRes = await freshPool.query('SELECT version FROM schema_migrations ORDER BY version');
+      expect(migRes.rows.map((r) => r.version)).toEqual([
+        '001_initial_schema.sql',
+        '002_add_user_roles.sql',
+        '003_add_event_metadata.sql',
+        '004_add_theatre_seats.sql',
+        '005_platform_upgrade.sql',
+        '006_five_role_rbac.sql',
+        '007_password_reset.sql',
+      ]);
+
+      const tablesRes = await freshPool.query(
+        "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"
+      );
+      expect(tablesRes.rows.map((r) => r.tablename)).toEqual(
+        expect.arrayContaining([
+          'users',
+          'events',
+          'seat_categories',
+          'seats',
+          'reservations',
+          'reservation_seats',
+          'idempotency_keys',
+          'notifications',
+          'audit_logs',
+          'platform_settings',
+          'support_tickets',
+          'schema_migrations',
+        ])
+      );
+    } finally {
+      if (freshPool) await freshPool.end();
+      await maintenancePool.query(
+        `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`,
+        [freshDbName]
+      );
+      await maintenancePool.query(`DROP DATABASE IF EXISTS ${freshDbName}`);
+      await maintenancePool.end();
+    }
   });
 });

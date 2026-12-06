@@ -1,5 +1,15 @@
 const { Pool } = require('pg');
 
+function isLocalDatabaseUrl(connectionString) {
+  try {
+    const url = new URL(connectionString);
+    const host = url.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
 function shouldUseSsl(connectionString) {
   if (process.env.PG_SSL === 'false') return false;
   if (process.env.PG_SSL === 'true') return true;
@@ -11,9 +21,7 @@ function shouldUseSsl(connectionString) {
     if (sslmode === 'require' || sslmode === 'no-verify' || sslmode === 'verify-ca' || sslmode === 'verify-full') {
       return true;
     }
-    const host = url.hostname.toLowerCase();
-    const isLocal = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-    return !isLocal;
+    return !isLocalDatabaseUrl(connectionString);
   } catch {
     return false;
   }
@@ -61,6 +69,9 @@ async function verifyDatabaseConnection(pool, connectionString = process.env.DAT
       `[DB] Failed to connect to PostgreSQL (${target}):`,
       err && err.code ? `${err.code} - ${err.message}` : err && err.message ? err.message : err
     );
+    if (err && /does not support SSL/i.test(err.message || '')) {
+      console.error('[DB] Hint: Target server disabled TLS. Set PG_SSL=false or append ?sslmode=disable.');
+    }
     throw err;
   }
 }
@@ -88,4 +99,10 @@ async function withTransaction(pool, fn) {
   }
 }
 
-module.exports = { createPool, withTransaction, shouldUseSsl, verifyDatabaseConnection };
+module.exports = {
+  createPool,
+  withTransaction,
+  shouldUseSsl,
+  isLocalDatabaseUrl,
+  verifyDatabaseConnection,
+};

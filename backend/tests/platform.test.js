@@ -8,6 +8,7 @@ const {
   signupWithRole,
 } = require('./helpers/dbHelper');
 const { shouldUseSsl, verifyDatabaseConnection } = require('../src/db');
+const { loadConfig } = require('../src/config');
 
 describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar & Analytics', () => {
   let pool;
@@ -282,6 +283,21 @@ describe('SeatOnce Platform Upgrade — API, Categories, Notifications, Calendar
       expect(shouldUseSsl('postgres://seatonce:pass@dpg-abc-a.singapore-postgres.render.com/seatonce')).toBe(true);
       expect(shouldUseSsl('postgres://seatonce:pass@dpg-abc-a.singapore-postgres.render.com/seatonce?sslmode=disable')).toBe(false);
       expect(shouldUseSsl('postgres://postgres:password@127.0.0.1:54340/seatonce_live')).toBe(false);
+
+      expect(() =>
+        loadConfig({
+          NODE_ENV: 'production',
+          DATABASE_URL: 'postgres://postgres:password@localhost:5432/seatonce',
+          JWT_SECRET: 'production-secret-at-least-32-characters',
+        })
+      ).toThrow(/localhost|127\.0\.0\.1/i);
+
+      const validProdCfg = loadConfig({
+        NODE_ENV: 'production',
+        DATABASE_URL: 'postgres://seatonce:pass@dpg-abc-a.singapore-postgres.render.com/seatonce',
+        JWT_SECRET: 'production-secret-at-least-32-characters',
+      });
+      expect(validProdCfg.databaseUrl).toContain('render.com');
     } finally {
       process.env.NODE_ENV = prevEnv;
       if (prevSsl !== undefined) process.env.PG_SSL = prevSsl;

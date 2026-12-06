@@ -8,7 +8,8 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "migrate": "node -e \"require('dotenv').config(); const { createPool } = require('./src/db'); const { migrate } = require('./src/migrate'); const pool = createPool(); migrate(pool).then(() => { console.log('Migrations applied'); return pool.end(); }).catch((e) => { console.error(e); process.exit(1); });\"",
+    "db:check": "node -e \"require('dotenv').config(); const { createPool, verifyDatabaseConnection } = require('./src/db'); const pool = createPool(); verifyDatabaseConnection(pool).then(() => pool.query('SELECT COUNT(*)::int AS migrations FROM schema_migrations').catch(() => ({ rows: [{ migrations: 0 }] }))).then((r) => { console.log('Applied migrations:', r.rows[0].migrations); return pool.end(); }).catch((e) => { console.error(e.message || e); process.exit(1); });\"",
+    "migrate": "node -e \"require('dotenv').config(); const { createPool, verifyDatabaseConnection } = require('./src/db'); const { migrate } = require('./src/migrate'); const pool = createPool(); verifyDatabaseConnection(pool).then(() => migrate(pool)).then(() => { console.log('Migrations applied'); return pool.end(); }).catch((e) => { console.error(e.message || e); process.exit(1); });\"",
     "test": "jest --runInBand",
     "verify": "node scripts/verify.js",
     "seed": "node scripts/seed.js",
