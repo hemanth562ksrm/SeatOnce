@@ -1,3 +1,5 @@
+SeatOnce project link:  https://seatonce.onrender.com
+
 # SeatOnce — Event Booking & Management Platform
 
 **SeatOnce** is a concurrency-safe, full-stack event booking and organizer management platform built with **Node.js 20+**, **Express**, and **PostgreSQL** (`pg` with parameterized plain SQL — no ORM), paired with a responsive white-and-orange SaaS frontend (`#F47B35` primary accent, dark navy text, Chart.js analytics with Canvas fallback).
