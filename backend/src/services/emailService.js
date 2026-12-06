@@ -27,8 +27,10 @@ function createEmailService(config, customTransport = null, fetchImpl = globalTh
   let transport = customTransport;
   const resendApiKey = String(config.resendApiKey || '').trim();
   const brevoApiKey = String(config.brevoApiKey || '').trim();
+  const mailWebhookUrl = String(config.mailWebhookUrl || '').trim();
+  const mailWebhookSecret = String(config.mailWebhookSecret || '').trim();
 
-  if (!transport && !resendApiKey && !brevoApiKey && config.smtp && config.smtp.host) {
+  if (!transport && !mailWebhookUrl && !resendApiKey && !brevoApiKey && config.smtp && config.smtp.host) {
     const hasAuth = Boolean(config.smtp.user && config.smtp.pass);
     if (hasAuth || isLocalRelayHost(config.smtp.host)) {
       transport = nodemailer.createTransport({
@@ -48,7 +50,35 @@ function createEmailService(config, customTransport = null, fetchImpl = globalTh
   }
 
   function isConfigured() {
-    return Boolean(transport || resendApiKey || brevoApiKey);
+    return Boolean(transport || mailWebhookUrl || resendApiKey || brevoApiKey);
+  }
+
+  async function sendViaWebhook({ from, to, name, subject, text, html, resetUrl, ttlMinutes }) {
+    const headers = { 'Content-Type': 'application/json' };
+    if (mailWebhookSecret) {
+      headers['X-Mail-Secret'] = mailWebhookSecret;
+    }
+    const res = await fetchImpl(mailWebhookUrl, {
+      method: 'POST',
+      headers,
+      redirect: 'follow',
+      body: JSON.stringify({ to, name, from, subject, text, html, resetUrl, ttlMinutes }),
+      signal: AbortSignal.timeout(12000),
+    });
+    const raw =
+      typeof res.text === 'function'
+        ? await res.text().catch(() => '')
+        : JSON.stringify(await res.json().catch(() => ({})));
+    let parsed = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      parsed = null;
+    }
+    if (!res.ok || (parsed && parsed.ok === false)) {
+      throw new Error((parsed && parsed.error) || `Mail webhook HTTP ${res.status}`);
+    }
+    return { sent: true, configured: true, provider: 'webhook', messageId: parsed?.id || null };
   }
 
   async function sendViaResend({ from, to, subject, text, html }) {
@@ -99,7 +129,12 @@ function createEmailService(config, customTransport = null, fetchImpl = globalTh
 
     const safeName = escapeHtml(name || 'SeatOnce user');
     const safeUrl = escapeHtml(resetUrl);
-    const from = config.smtp?.from || 'SeatOnce <no-reply@seatonce.local>';
+    const from =
+      config.smtp?.from && !config.smtp.from.includes('no-reply@seatonce.local')
+        ? config.smtp.from
+        : config.smtp?.user
+          ? `SeatOnce <${config.smtp.user}>`
+          : 'SeatOnce <no-reply@seatonce.local>';
     const subject = 'Reset your SeatOnce password';
 
     const text = [
@@ -129,6 +164,9 @@ function createEmailService(config, customTransport = null, fetchImpl = globalTh
     `;
 
     try {
+      if (!customTransport && mailWebhookUrl) {
+        return await sendViaWebhook({ from, to, name, subject, text, html, resetUrl, ttlMinutes });
+      }
       if (!customTransport && resendApiKey) {
         return await sendViaResend({ from, to, subject, text, html });
       }
@@ -143,7 +181,7 @@ function createEmailService(config, customTransport = null, fetchImpl = globalTh
       console.error('[MAILER] Email delivery failed:', msg);
       if (isTimeoutOrBlocked) {
         console.error(
-          '[MAILER] Hint: Render Free web services block outbound SMTP ports 25/465/587. Set RESEND_API_KEY or BREVO_API_KEY for HTTPS (port 443) delivery.'
+          '[MAILER] Hint: Render Free web services block outbound SMTP ports 25/465/587. Set MAIL_WEBHOOK_URL (Google Apps Script), RESEND_API_KEY, or BREVO_API_KEY for HTTPS delivery.'
         );
       }
       const isProd = process.env.NODE_ENV === 'production';
@@ -151,7 +189,7 @@ function createEmailService(config, customTransport = null, fetchImpl = globalTh
         502,
         'EMAIL_DELIVERY_FAILED',
         isTimeoutOrBlocked
-          ? 'Email server connection timed out (outbound SMTP ports 25/465/587 are blocked on Render Free tier; configure RESEND_API_KEY or BREVO_API_KEY for HTTPS email delivery).'
+          ? 'Email server connection timed out (Render Free blocks SMTP ports 25/465/587; set MAIL_WEBHOOK_URL, BREVO_API_KEY, or RESEND_API_KEY, or request a reset link from SUPER_ADMIN).'
           : isProd
             ? 'Unable to send password reset email at this time. Please check email provider settings.'
             : `Failed to send password reset email (${msg}).`

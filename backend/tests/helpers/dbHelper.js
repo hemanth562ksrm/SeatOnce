@@ -17,6 +17,8 @@ function getTestConfig(overrides = {}) {
     SMTP_PASS: '',
     RESEND_API_KEY: '',
     BREVO_API_KEY: '',
+    MAIL_WEBHOOK_URL: '',
+    MAIL_WEBHOOK_SECRET: '',
     ...overrides,
   });
 }

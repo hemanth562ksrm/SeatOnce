@@ -451,6 +451,9 @@ describe('Forgot Password and Reset Password Flow', () => {
         async json() {
           return { id: 'email-123', messageId: 'brevo-123' };
         },
+        async text() {
+          return JSON.stringify({ ok: true, id: 'hook-123' });
+        },
       };
     };
 
@@ -489,6 +492,28 @@ describe('Forgot Password and Reset Password Flow', () => {
     expect(requests[1].url).toBe('https://api.brevo.com/v3/smtp/email');
     expect(requests[1].init.headers['api-key']).toBe('xkeysib-test-456');
     expect(requests[1].body.sender.email).toBe('reset@seatonce.example');
+
+    const webhookSvc = createEmailService(
+      {
+        mailWebhookUrl: 'https://script.google.com/macros/s/test/exec',
+        mailWebhookSecret: 'hook-secret',
+        smtp: { from: 'SeatOnce <hemanthgolla44@gmail.com>' },
+      },
+      null,
+      mockFetch
+    );
+    expect(webhookSvc.isConfigured()).toBe(true);
+    const wRes = await webhookSvc.sendPasswordResetEmail({
+      to: 'carol@example.com',
+      name: 'Carol',
+      resetUrl: 'https://seatonce.onrender.com/reset-password.html?token=tok789',
+      ttlMinutes: 15,
+    });
+    expect(wRes.sent).toBe(true);
+    expect(wRes.provider).toBe('webhook');
+    expect(requests[2].url).toBe('https://script.google.com/macros/s/test/exec');
+    expect(requests[2].init.headers['X-Mail-Secret']).toBe('hook-secret');
+    expect(requests[2].body.resetUrl).toBe('https://seatonce.onrender.com/reset-password.html?token=tok789');
   });
 
   test('emailService fails cleanly with 502 EMAIL_DELIVERY_FAILED when SMTP times out or refuses connection', async () => {

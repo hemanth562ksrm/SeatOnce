@@ -615,5 +615,37 @@ describe('Five-role RBAC (SUPER_ADMIN, ADMIN, ORGANIZER, SUPPORT_STAFF, USER)', 
       expect.arrayContaining(['ORGANIZER', 'SUPPORT_STAFF', 'ADMIN', 'SUPER_ADMIN', 'USER'])
     );
     expect(auditRes.body.logs[0].details.target_email).toBe(targetEmail);
+
+    // 8. SUPER_ADMIN can generate a single-use password reset link for an active user (non-SUPER_ADMIN/self blocked)
+    expect(
+      (
+        await request(app)
+          .post(`/api/admin/users/${targetId}/reset-link`)
+          .set('Authorization', `Bearer ${admin.token}`)
+      ).status
+    ).toBe(403);
+    expect(
+      (
+        await request(app)
+          .post(`/api/admin/users/${superAdmin.user.id}/reset-link`)
+          .set('Authorization', `Bearer ${superAdmin.token}`)
+      ).status
+    ).toBe(403);
+
+    const adminResetLinkRes = await request(app)
+      .post(`/api/admin/users/${targetId}/reset-link`)
+      .set('Authorization', `Bearer ${superAdmin.token}`);
+    expect(adminResetLinkRes.status).toBe(200);
+    const issuedToken = new URL(adminResetLinkRes.body.reset_url).searchParams.get('token');
+    expect(issuedToken).toBeTruthy();
+
+    const completeAdminReset = await request(app)
+      .post('/api/auth/reset-password')
+      .send({
+        token: issuedToken,
+        password: 'AdminIssuedReset123',
+        confirmPassword: 'AdminIssuedReset123',
+      });
+    expect(completeAdminReset.status).toBe(200);
   });
 });

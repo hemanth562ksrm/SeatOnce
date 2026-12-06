@@ -53,3 +53,7 @@ services:
         sync: false
       - key: BREVO_API_KEY
         sync: false
+      - key: MAIL_WEBHOOK_URL
+        sync: false
+      - key: MAIL_WEBHOOK_SECRET
+        sync: false

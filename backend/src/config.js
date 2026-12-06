@@ -24,6 +24,8 @@ const configSchema = z.object({
   SMTP_FROM: z.string().trim().default('SeatOnce <no-reply@seatonce.local>'),
   RESEND_API_KEY: z.string().trim().optional(),
   BREVO_API_KEY: z.string().trim().optional(),
+  MAIL_WEBHOOK_URL: z.string().trim().optional(),
+  MAIL_WEBHOOK_SECRET: z.string().trim().optional(),
 });
 
 function loadConfig(env = process.env) {
@@ -50,6 +52,8 @@ function loadConfig(env = process.env) {
     SMTP_FROM: env.SMTP_FROM || undefined,
     RESEND_API_KEY: env.RESEND_API_KEY || undefined,
     BREVO_API_KEY: env.BREVO_API_KEY || undefined,
+    MAIL_WEBHOOK_URL: env.MAIL_WEBHOOK_URL || undefined,
+    MAIL_WEBHOOK_SECRET: env.MAIL_WEBHOOK_SECRET || undefined,
   });
 
   if (!parsed.success) {
@@ -97,6 +101,8 @@ function loadConfig(env = process.env) {
     },
     resendApiKey: parsed.data.RESEND_API_KEY || '',
     brevoApiKey: parsed.data.BREVO_API_KEY || '',
+    mailWebhookUrl: parsed.data.MAIL_WEBHOOK_URL || '',
+    mailWebhookSecret: parsed.data.MAIL_WEBHOOK_SECRET || '',
   };
 }
 

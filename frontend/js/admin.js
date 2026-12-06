@@ -1180,6 +1180,47 @@ async function renderCustomers() {
         })
       : el('span', { className: 'small muted', text: 'Read-only' });
 
+    const resetLinkBtn =
+      isSuper && u.id !== meId && u.is_active !== false
+        ? el('button', {
+            type: 'button',
+            className: 'btn btn-ghost btn-sm',
+            text: 'Reset Link',
+            onClick: async () => {
+              setButtonLoading(resetLinkBtn, true, 'Generating...');
+              try {
+                const res = await apiRequest(`/api/admin/users/${encodeURIComponent(u.id)}/reset-link`, {
+                  method: 'POST',
+                });
+                if (navigator.clipboard && navigator.clipboard.writeText) {
+                  navigator.clipboard.writeText(res.reset_url).catch(() => {});
+                }
+                const linkBanner = el('div', {
+                  className: 'card stack-sm',
+                  style: 'margin-bottom: 14px; border-color: var(--primary); background: var(--primary-soft);',
+                }, [
+                  el('strong', { text: `Single-use password reset link for ${res.user_email} (expires in ${res.expires_in_minutes}m):` }),
+                  el('div', { className: 'mono small', style: 'word-break: break-all;' }, res.reset_url),
+                  el('div', { style: 'display: flex; gap: 8px; flex-wrap: wrap;' }, [
+                    el('a', { href: res.reset_url, target: '_blank', rel: 'noopener', className: 'btn btn-primary btn-sm', text: 'Open Reset Page' }),
+                    el('button', { type: 'button', className: 'btn btn-ghost btn-sm', text: 'Dismiss', onClick: () => linkBanner.remove() }),
+                  ]),
+                ]);
+                usersSection.insertBefore(linkBanner, usersSection.children[1] || null);
+                showToast(`Reset link generated for ${u.email}.`, 'success');
+              } catch (err) {
+                showToast(err.message, 'error');
+              } finally {
+                setButtonLoading(resetLinkBtn, false);
+              }
+            },
+          })
+        : null;
+
+    const actionCell = toggleBtn
+      ? el('div', { style: 'display: flex; align-items: center; gap: 6px; flex-wrap: wrap;' }, [toggleBtn, resetLinkBtn].filter(Boolean))
+      : el('span', { className: 'small muted', text: 'Read-only' });
+
     usersTbody.appendChild(
       el('tr', {}, [
         el('td', { style: 'font-weight: 600;', text: u.name }),
@@ -1188,7 +1229,7 @@ async function renderCustomers() {
         el('td', {}, activeBadge),
         el('td', { text: `${u.confirmed_bookings} / ${u.total_reservations}` }),
         el('td', { className: 'small muted', text: formatEventDate(u.created_at) }),
-        el('td', {}, toggleBtn),
+        el('td', {}, actionCell),
       ])
     );
   }
